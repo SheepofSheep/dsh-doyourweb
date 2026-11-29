@@ -113,6 +113,7 @@ async function verifyRegistry(bundle) {
   new TypertRegistry(context);
   const dispose = context.typert.register(hostContribution);
   const payloads = { list: { query: "docs" }, access: { sessionId: "verify" }, setAccess: { sessionId: "verify", enabled: true, profile: "verify", windowId: 1 },
+    appAccess: { sessionId: "verify" }, setAppAccess: { sessionId: "verify", enabled: true, app: "fixture-app" },
     setup: {}, focus: { ref: "dsh-browser://profile/1" }, apps: { query: "Unity" }, annotationSession: { client: "verify", revision: 1, sessionId: "verify", title: "Test", active: true }, manage: {}, diagnostics: {} };
   for (const descriptor of descriptors) {
     const registered = context.typert.local.get(`${descriptor.namespace}/${descriptor.method}`);
@@ -149,6 +150,8 @@ async function verifyGateway(bundle) {
     value: endpoint === "browserTabs/list" ? { tabs: [], connected: false }
       : endpoint === "browserTabs/access" ? { enabled: false, windows: [window] }
       : endpoint === "browserTabs/setAccess" ? { enabled: true, profile: window.profile, windowId: window.windowId, windows: [window] }
+      : endpoint === "browserTabs/appAccess" ? { enabled: false, apps: [] }
+      : endpoint === "browserTabs/setAppAccess" ? { enabled: true, app: "fixture-app", apps: [] }
       : endpoint === "browserTabs/setup" ? { url: "http://127.0.0.1:43187/setup", extensionPath: "/extension" }
         : { ok: true },
   }));
@@ -167,6 +170,10 @@ async function verifyGateway(bundle) {
   const request = { sessionId, enabled: true, profile: window.profile, windowId: window.windowId };
   assert.deepEqual(await context.remote.browserTabs.setAccess(request), { ok: true, value: { enabled: true, profile: window.profile, windowId: window.windowId, windows: [window] } });
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), { channel: "/api", endpoint: "browserTabs/setAccess", args: { request } });
+  assert.deepEqual(await context.remote.browserTabs.appAccess({ sessionId }), { ok: true, value: { enabled: false, apps: [] } });
+  const appRequest = { sessionId, enabled: true, app: "fixture-app" };
+  assert.deepEqual(await context.remote.browserTabs.setAppAccess(appRequest), { ok: true, value: { enabled: true, app: appRequest.app, apps: [] } });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), { channel: "/api", endpoint: "browserTabs/setAppAccess", args: { request: appRequest } });
   // Negative control: the `src-json` markers this package used before 0.1.2 are refused.
   await assert.rejects(context.remote.$mount({ package: `${PACKAGE}-src`, descriptors: descriptors.map(descriptor => ({
     ...descriptor,
@@ -291,11 +298,32 @@ async function verifyBuiltClient(gatewayBundle, inputBundle) {
     trigger: "/", name, async candidates() { return [{ name: `${name}-item`, value: name }]; },
     onPick: () => ({ text: "" }),
   });
-  for (const text of ["/", "/apps", "/unmatched"]) {
+  let panelOpens = 0, applicationOpens = 0;
+  context.provide("doyourwebOpenBrowser", () => panelOpens++);
+  context.provide("doyourwebOpenApplications", () => applicationOpens++);
+  for (const text of ["/", "/apps", "/browser", "/usecomputer", "/unmatched"]) {
     assert.doesNotThrow(() => controller.track(text, text.length, guard, ++revision),
       "slash candidate sources must return Promises so later sources can load");
     const slash = await waitMenu(state => state.open && ["command", "context", "skills"].every(name => stateReadyItems(state, name).length === 1));
     assert.ok(slash.groups.every(group => group.status !== "pending"), "no slash group should remain a loading skeleton");
+    if (text === "/browser") {
+      const candidates = stateReadyItems(slash, "browser-setup");
+      const index = candidates.findIndex(item => item.value === "panel");
+      assert.ok(index >= 0, "/browser offers the native panel rather than a pairing URL");
+      controller.pick("browser-setup", index, "pick");
+      assert.equal(panelOpens, 1, "the real DSH controller invokes the panel opener synchronously");
+      assert.equal(calls.some(call => call.endpoint === "browserTabs/setup"), false);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    if (text === "/usecomputer") {
+      const candidates = stateReadyItems(slash, "doyourweb-computer");
+      const index = candidates.findIndex(item => item.value === "computer");
+      assert.ok(index >= 0);
+      controller.pick("doyourweb-computer", index, "pick");
+      assert.equal(applicationOpens, 1, "/usecomputer opens the applications panel synchronously");
+      assert.equal(calls.some(call => ["browserTabs/setup", "browserTabs/manage"].includes(call.endpoint)), false);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
     controller.dismiss();
   }
   // Hold the real DSH controller's @ query unchanged while an actual bridge
@@ -308,7 +336,7 @@ async function verifyBuiltClient(gatewayBundle, inputBundle) {
     listTabs = request => ({ tabs: bridge.list(request.query || ""), connected: bridge.profiles.size > 0 });
     const browserRows = state => stateReadyItems(state, "browser-tabs");
     controller.track("@", 1, guard, ++revision);
-    await waitMenu(state => browserRows(state)[0]?.description === "未连接");
+    await waitMenu(state => browserRows(state)[0]?.value === "panel" && browserRows(state)[0]?.description?.startsWith("未连接"));
     const connect = async tabs => {
       socket = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, ["dsh-browser", bridge.settings.token],
         { origin: `chrome-extension://${bridge.id}` });
@@ -318,12 +346,12 @@ async function verifyBuiltClient(gatewayBundle, inputBundle) {
       } }));
     };
     await connect([]);
-    await waitMenu(state => browserRows(state)[0]?.description?.startsWith("无可用"), 2500);
+    await waitMenu(state => browserRows(state)[0]?.value === "panel" && browserRows(state)[0]?.description?.startsWith("暂无"), 2500);
     socket.send(JSON.stringify({ method: "dsh.inventory", params: { profile: "connection-test", browserSession: "connection-test",
       browser: "Chrome", tabs: [{ id: 7, title: "Connected fixture", url: "https://example.com" }] } }));
     await waitMenu(state => browserRows(state)[0]?.name === "Connected fixture", 2500);
     socket.close();
-    await waitMenu(state => browserRows(state)[0]?.description === "未连接", 2500);
+    await waitMenu(state => browserRows(state)[0]?.value === "panel" && browserRows(state)[0]?.description?.startsWith("未连接"), 2500);
     await connect([{ id: 7, title: "Reconnected fixture", url: "https://example.com" }]);
     await waitMenu(state => browserRows(state)[0]?.name === "Reconnected fixture", 2500);
     assert.equal(controller.menu.getSnapshot().hit.query, "", "connection changes must not require typing another @ query");

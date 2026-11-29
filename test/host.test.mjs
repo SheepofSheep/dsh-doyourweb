@@ -38,3 +38,6 @@ test("a small initial snapshot budget explicitly requests a read",
   () => lifecycle("small-budget", /PASS: small snapshot budget/));
 test("the session browser mode opens scoped tabs, requires native selection and revokes only mode grants",
   () => lifecycle("session-access", /PASS: session browser tools scope/));
+
+test("session application access authorizes only the selected program and cancels on revoke",
+  () => lifecycle("application-access", /PASS: application access scopes tools/));

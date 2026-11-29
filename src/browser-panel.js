@@ -2,8 +2,10 @@ import { createElement as h, useEffect, useState } from "react";
 import { IconGlobeOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { formatMention } from "./protocol.js";
 import { contextDisplay, contextRule, insertDraftReference } from "./context-display.js";
+import { BrowserGuide } from "./browser-guide.js";
 
 const id = "doyourweb-browser";
+const applicationsId = "doyourweb-applications";
 export const browserStyles = `
 .dyw-panel,.dyw-context{--dyw-ink:var(--dsw-alias-label-primary,#242424);--dyw-muted:var(--dsw-alias-label-secondary,#666);--dyw-ground:var(--dsw-alias-bg-base,#fff);--dyw-hover:var(--dsw-alias-interactive-bg-hover,#f3f3f3);--dyw-line:var(--dsw-alias-border-l3,#e5e5e5);--dyw-focus:var(--dsw-focus-ring-color,#0066cc);--dyw-control-radius:8px;--dyw-card-radius:12px;font-family:var(--ds-font-family,"Segoe UI"),"Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--dyw-ink);font-variant-numeric:tabular-nums;font-size:14px;line-height:1.5}
 .dyw-panel{box-sizing:border-box;height:100%;min-width:0;overflow:auto;scrollbar-width:thin;padding:12px 16px;background:var(--dyw-ground);container-type:inline-size}
@@ -17,6 +19,7 @@ export const browserStyles = `
 .dyw-context{display:inline;white-space:normal;max-width:100%}.dyw-context>summary{display:inline-flex;align-items:center;gap:8px;vertical-align:middle;max-width:100%;cursor:pointer;list-style:none;border:1px solid var(--dyw-line);border-radius:var(--dyw-card-radius);padding:4px 8px;margin:2px 4px 2px 0;min-height:32px;background:var(--dyw-ground)}.dyw-context>summary:hover,.dyw-context[open]>summary{background:var(--dyw-hover)}.dyw-context>summary::-webkit-details-marker{display:none}.dyw-context[open]{display:block}.dyw-context>summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.dyw-context>summary svg{flex:none}.dyw-context .dyw-chevron{transition:transform .12s ease-out}.dyw-context[open] .dyw-chevron{transform:rotate(90deg)}
 .dyw-context-body{margin:4px 0 8px;padding:8px 12px;border:1px solid var(--dyw-line);border-radius:var(--dyw-card-radius);background:var(--dyw-ground);overflow-wrap:anywhere}.dyw-context-body p{margin:0;white-space:pre-wrap}.dyw-context-body .dyw-muted{display:block;margin-bottom:4px}.dyw-context-body>details{margin-top:8px}.dyw-context-body>details summary{cursor:pointer;color:var(--dyw-muted);font-size:12px}.dyw-context-body>pre{margin:0}
 .dyw-panel label{display:flex;align-items:center;gap:7px}.dyw-event{padding:8px 0;border-bottom:1px solid var(--dyw-line)}.dyw-event summary{cursor:pointer;overflow-wrap:anywhere}.dyw-event small{display:block;font-size:12px;color:var(--dyw-muted)}.dyw-preview-note{margin:0 0 8px}.dyw-log-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.dyw-log-header>span{white-space:nowrap}.dyw-log-menu>summary{cursor:pointer;font-size:12px;color:var(--dyw-muted)}@media(prefers-reduced-motion:reduce){.dyw-context .dyw-chevron{transition:none}}@container(max-width:240px){.dyw-panel h2{font-size:16px}.dyw-header-actions,.dyw-tabs{gap:4px}.dyw-panel .dyw-settings{padding-inline:5px}}
+.dyw-tabs{overflow-x:auto;scrollbar-width:thin}.dyw-tabs button{flex-shrink:0;white-space:nowrap}.dyw-guide,.dyw-panel-settings{overflow-wrap:anywhere}.dyw-guide h3,.dyw-panel-settings h3{font-size:16px;margin:12px 0 8px}.dyw-guide h4{font-size:14px;margin:0 0 8px}.dyw-guide section{padding:16px 0;border-bottom:1px solid var(--dyw-line)}.dyw-guide p,.dyw-panel-settings p{margin:8px 0}.dyw-guide figure{margin:14px 0}.dyw-guide figcaption{margin-top:6px;font-size:12px;color:var(--dyw-muted)}.dyw-guide dt{font-weight:600;margin-top:14px}.dyw-guide dd{margin:4px 0 0;color:var(--dyw-muted)}.dyw-guide-demo{font-size:12px;border:1px solid var(--dyw-line);border-radius:var(--dyw-card-radius);padding:12px;background:var(--dyw-hover);pointer-events:none}.dyw-demo-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}.dyw-demo-pill{display:inline-block;border:1px solid var(--dyw-line);border-radius:6px;padding:2px 6px;background:var(--dyw-ground)}.dyw-demo-action{display:inline-block;border:1px solid var(--dyw-line);border-radius:6px;padding:5px 8px;background:var(--dyw-ground);font-weight:500}.dyw-demo-card,.dyw-demo-draft{display:grid;gap:6px;padding:10px;border:1px solid var(--dyw-line);border-radius:8px;background:var(--dyw-ground)}.dyw-demo-card{margin-top:10px}.dyw-demo-card>span{color:var(--dyw-muted)}.dyw-demo-card .dyw-demo-action,.dyw-demo-draft .dyw-demo-action{justify-self:start;color:var(--dyw-ink)}.dyw-demo-arrow{text-align:center;padding:4px;color:var(--dyw-muted)}.dyw-demo-page{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px;background:var(--dyw-ground);border-radius:8px}.dyw-demo-selected{outline:2px solid var(--dyw-focus);outline-offset:3px;border-radius:4px;padding:4px 10px}.dyw-panel-settings form{display:grid;gap:16px;margin-top:16px}.dyw-panel-settings .dyw-name-field{display:grid;align-items:start;gap:6px}.dyw-name-field input{width:100%;min-width:0}.dyw-panel-settings button{justify-self:start}
 `;
 
 export function BrowserGlyph({ kind = "app", size = 16, ...props }) {
@@ -96,8 +99,66 @@ function BrowserAccess({ service, sessionId, refresh, onChange }) {
     error && h("p", { role: "status", className: "dyw-muted" }, error));
 }
 
-export function BrowserPanel({ service, conversation, sessionId, watchTabs }) {
-  const [view, setView] = useState("tabs"), [query, setQuery] = useState(""), [items, setItems] = useState([]);
+function ApplicationAccess({ service, sessionId, refresh, onChange }) {
+  const [access, setAccess] = useState(null), [saving, setSaving] = useState(false), [error, setError] = useState("");
+  useEffect(() => {
+    if (saving) return;
+    const controller = new AbortController();
+    const load = async () => {
+      const result = await service().appAccess({ sessionId }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!result.ok) throw new Error();
+      setAccess(result.value);
+    };
+    load().catch(() => { if (!controller.signal.aborted) setAccess(null); });
+    return () => controller.abort();
+  }, [service, sessionId, refresh, saving]);
+  const apps = access?.apps ?? [];
+  const update = async (enabled, app) => {
+    setSaving(true); setError("");
+    try {
+      const result = await service().setAppAccess({ sessionId, enabled, ...(app ? { app } : {}) });
+      if (!result.ok) throw new Error();
+      setAccess(result.value); onChange();
+    } catch { setError("应用访问设置未保存，请刷新后重试。"); }
+    finally { setSaving(false); }
+  };
+  return h("div", { className: "dyw-access" },
+    h("label", { className: "dyw-access-window" }, h("span", { className: "dyw-muted" }, "目标应用"),
+      h("select", { "aria-label": "目标应用", value: access?.app ?? "", disabled: saving || !apps.length, onChange: event => {
+        const app = apps.find(app => app.ref === event.target.value);
+        void update(Boolean(access?.enabled && app), app?.ref);
+      } }, h("option", { value: "" }, access ? apps.length ? "请选择应用" : "没有可用的应用窗口" : "暂时无法选择应用"),
+      ...apps.map(app => h("option", { key: app.ref, value: app.ref }, `${app.displayName || app.product || app.name} · ${app.title || "应用窗口"}`)))),
+    h("label", null, h("input", { type: "checkbox", checked: access?.enabled ?? false, disabled: saving || !access?.app,
+      onChange: event => void update(event.target.checked, access.app) }), "允许 Agent 无需 @ 使用应用"),
+    h("p", { className: "dyw-muted" }, "仅限当前会话和选定程序。关闭或更换目标会撤销原来的放权；安装连接器和前台操作仍按原规则确认。"),
+    error && h("p", { role: "status", className: "dyw-muted" }, error));
+}
+
+export function BrowserSettings({ preferences }) {
+  const [settings, setSettings] = useState(() => preferences.get());
+  const [notice, setNotice] = useState("");
+  useEffect(() => preferences.subscribe(() => setSettings(preferences.get())), [preferences]);
+  return h("section", { className: "dyw-panel-settings", "aria-label": "入口设置" },
+    h("h3", null, "左侧栏入口"),
+    h("p", { className: "dyw-muted" }, "设置保存在当前 DSH 客户端。隐藏入口后，仍可输入 /browser，或从右侧“开始”页打开面板。"),
+    h("form", { onSubmit: event => {
+      event.preventDefault();
+      setNotice(preferences.save(settings) ? "入口设置已保存" : "设置未保存，请检查 DSH 是否允许保存本地数据。");
+    } },
+    h("label", null, h("input", { type: "checkbox", checked: settings.showSidebarPanel,
+      onChange: event => { setSettings({ ...settings, showSidebarPanel: event.target.checked }); setNotice(""); } }), "显示左侧栏入口"),
+    h("label", { className: "dyw-name-field" }, h("span", null, "入口名称"),
+      h("input", { type: "text", value: settings.sidebarLabel, maxLength: 32, placeholder: "浏览器",
+        onChange: event => { setSettings({ ...settings, sidebarLabel: event.target.value }); setNotice(""); } }),
+      h("span", { className: "dyw-muted" }, "只修改左侧入口的名称。留空时使用“浏览器”。")),
+    h("button", { type: "submit" }, "保存入口设置")),
+    h("p", { role: "status", className: "dyw-muted" }, notice));
+}
+
+export function BrowserPanel({ service, conversation, sessionId, watchTabs, preferences, initialView = "tabs", panelId = id }) {
+  const [view, setView] = useState(initialView), [query, setQuery] = useState(""), [items, setItems] = useState([]);
   const [logs, setLogs] = useState(null), [busy, setBusy] = useState(true), [notice, setNotice] = useState("");
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -114,6 +175,7 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs }) {
     return () => controller.abort();
   }, [view, watchTabs]);
   useEffect(() => {
+    if (view === "guide" || view === "settings") { setBusy(false); setNotice(""); return; }
     const controller = new AbortController();
     setBusy(true); setNotice(""); setFailed(false);
     const load = async () => {
@@ -132,7 +194,7 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs }) {
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
   }, [view, search, refresh, sessionId, service]);
-  const tabs = [["tabs", "网页"], ["apps", "应用"], ["logs", "诊断日志"]];
+  const tabs = [["tabs", "网页"], ["apps", "应用"], ["logs", "诊断日志"], ["guide", "使用教程"], ["settings", "设置"]];
   const changeView = key => { if (key === view) return; setItems([]); setLogs(null); setView(key); setQuery(""); setSearch(""); };
   const pick = item => {
     const label = view === "tabs" ? item.title || item.url : item.comment || [item.displayName || item.product || item.name, item.title].filter(Boolean).join(" · ");
@@ -151,28 +213,29 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs }) {
     const link = document.createElement("a"); link.href = url; link.download = `doyourweb-diagnostics-${Date.now()}.json`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  return h("section", { className: "dyw-panel", "aria-label": "浏览器" },
-    h("header", null, h("div", { className: "dyw-heading" }, h(IconGlobeOutlineRegular, { size: 20 }), h("h2", null, "浏览器")),
+  return h("section", { className: "dyw-panel", "aria-label": initialView === "apps" ? "使用程序" : "浏览器" },
+    h("header", null, h("div", { className: "dyw-heading" }, h(IconGlobeOutlineRegular, { size: 20 }), h("h2", null, initialView === "apps" ? "使用程序" : "浏览器")),
       h("div", { className: "dyw-header-actions" },
-        view !== "logs" && h("button", { className: "dyw-settings", onClick: () => void (async () => {
-          const result = await service()[view === "tabs" ? "setup" : "manage"]({});
+        h("button", { className: "dyw-settings", onClick: () => void (async () => {
+          const result = await service()[view === "apps" ? "manage" : "setup"]({});
           if (result.ok) window.open(result.value.url, "_blank", "noopener");
           else setNotice("无法打开设置，请重试。");
-        })().catch(() => setNotice("无法打开设置，请重试。")) }, view === "tabs" ? "连接设置" : "应用管理"),
-        h("button", { className: "dyw-icon-button", onClick: () => setRefresh(value => value + 1), disabled: busy, title: "刷新", "aria-label": "刷新" }, h(BrowserGlyph, { kind: "refresh", size: 16 })))),
+        })().catch(() => setNotice("无法打开设置，请重试。")) }, view === "apps" ? "应用管理" : "连接设置"),
+        !["guide", "settings"].includes(view) && h("button", { className: "dyw-icon-button", onClick: () => setRefresh(value => value + 1), disabled: busy, title: "刷新", "aria-label": "刷新" }, h(BrowserGlyph, { kind: "refresh", size: 16 })))),
     h("div", { className: "dyw-tabs", role: "tablist", "aria-label": "浏览器内容" }, ...tabs.map(([key, text], index) =>
-      h("button", { key, id: `${id}-${key}`, role: "tab", "aria-selected": view === key, "aria-controls": `${id}-content`, tabIndex: view === key ? 0 : -1,
+      h("button", { key, id: `${panelId}-${key}`, role: "tab", "aria-selected": view === key, "aria-controls": `${panelId}-content`, tabIndex: view === key ? 0 : -1,
         onKeyDown: event => {
           const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
           if (next < 0) return; event.preventDefault(); changeView(tabs[next][0]); event.currentTarget.parentElement.children[next].focus();
         }, onClick: () => changeView(key) }, text))),
     view === "tabs" && sessionId && h(BrowserAccess, { key: sessionId, service, sessionId, refresh, onChange: () => setRefresh(value => value + 1) }),
-    view !== "logs" && h("div", { className: "dyw-search" }, h(BrowserGlyph, { kind: "search", size: 15 }),
+    view === "apps" && sessionId && h(ApplicationAccess, { key: sessionId, service, sessionId, refresh, onChange: () => setRefresh(value => value + 1) }),
+    ["tabs", "apps"].includes(view) && h("div", { className: "dyw-search" }, h(BrowserGlyph, { kind: "search", size: 15 }),
       h("input", { type: "search", placeholder: view === "tabs" ? "搜索网页标题或地址" : "搜索应用或窗口", "aria-label": "搜索", value: query, onChange: event => setQuery(event.target.value) })),
-    h("p", { role: "status", className: "dyw-muted dyw-status" }, busy ? "正在载入…" : notice || (!sessionId && view !== "logs" ? "打开聊天会话后可加入草稿。" : "")),
+    h("p", { role: "status", className: "dyw-muted dyw-status" }, busy ? "正在载入…" : notice || (!sessionId && ["tabs", "apps"].includes(view) ? "打开聊天会话后可加入草稿。" : "")),
     view === "tabs" && h("p", { className: "dyw-muted" }, "点击网页可加入草稿。发送含 @ 引用的消息后，该页会授权给当前会话。点击刷新可更新授权状态。"),
-    h("div", { id: `${id}-content`, role: "tabpanel", "aria-labelledby": `${id}-${view}`, "aria-busy": busy },
-    view === "logs" ? logs && h("div", null,
+    h("div", { id: `${panelId}-content`, role: "tabpanel", "aria-labelledby": `${panelId}-${view}`, "aria-busy": busy },
+    view === "guide" ? h(BrowserGuide) : view === "settings" ? h(BrowserSettings, { preferences }) : view === "logs" ? logs && h("div", null,
       h("div", { className: "dyw-log-header" },
         h("label", null, h("input", { type: "checkbox", checked: logs.enabled, onChange: event => void updateLogs({ enabled: event.target.checked }) }), "记录诊断"),
         h("span", { className: "dyw-muted", title: "仅保存在本机内存，不自动加入聊天" }, `${logs.events.length} / ${logs.capacity} 条 · 主机 ${logs.version}`)),
@@ -214,6 +277,43 @@ export function registerBrowserPanel(ctx, watchTabs) {
     const style = document.createElement("style"); style.textContent = browserStyles; document.head.appendChild(style);
     scope.effect(() => () => style.remove());
     const service = () => ctx.get("remote.browserTabs");
+    const settingsKey = "dsh-doyourweb:sidebar";
+    let settings = { showSidebarPanel: true, sidebarLabel: "浏览器" };
+    // Local storage is the boundary: old/malformed values and blocked storage use the default entry.
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(settingsKey));
+      if (saved && typeof saved === "object" && typeof saved.showSidebarPanel === "boolean"
+        && typeof saved.sidebarLabel === "string" && saved.sidebarLabel.trim().length <= 32) {
+        settings = { showSidebarPanel: saved.showSidebarPanel, sidebarLabel: saved.sidebarLabel.trim() || "浏览器" };
+      }
+    } catch { /* The panel remains usable when local storage is unavailable. */ }
+    let releaseNavigation;
+    const settingsListeners = new Set();
+    const refreshNavigation = () => {
+      releaseNavigation?.();
+      releaseNavigation = settings.showSidebarPanel ? scope.slots.inject("sidebar.panellist", () => scope.slots.register(
+        { name: "sidebar.panellist", id, order: 25, label: settings.sidebarLabel }, IconGlobeOutlineRegular)) : undefined;
+    };
+    const preferences = {
+      get: () => settings,
+      subscribe: listener => { settingsListeners.add(listener); return () => settingsListeners.delete(listener); },
+      save(value) {
+        const next = { showSidebarPanel: value.showSidebarPanel, sidebarLabel: value.sidebarLabel.trim() || "浏览器" };
+        try { window.localStorage.setItem(settingsKey, JSON.stringify(next)); }
+        catch { return false; }
+        settings = next; refreshNavigation();
+        for (const listener of settingsListeners) listener();
+        return true;
+      },
+    };
+    scope.effect(() => { refreshNavigation(); return () => releaseNavigation?.(); });
+    const openPanel = panelId => {
+      const current = Object.values(scope.sessions.list.getSnapshot().byId).find(session => (session.retainedBy?.mainView ?? 0) > 0);
+      if (current) scope.sidebarRight.openTab(panelId);
+      else scope.layout.selectPanel(panelId);
+    };
+    scope.provide("doyourwebOpenBrowser", () => openPanel(id));
+    scope.provide("doyourwebOpenApplications", () => openPanel(applicationsId));
     const previews = new Map(), listeners = new Set();
     scope.provide("doyourwebContextPreview", (sessionId, text) => {
       previews.set(sessionId, text);
@@ -233,24 +333,31 @@ export function registerBrowserPanel(ctx, watchTabs) {
     scope.slots.inject("sidebar.right.pane.tab.title", () => scope.slots.register({ name: "sidebar.right.pane.tab.title", key: `${id}-context` }, () => h("span", null, "引用详情")));
     scope.effect(() => scope.uiConversation.userText.register(contextRule));
     scope.slots.inject("conversation.user.text.node", () => scope.slots.register({ name: "conversation.user.text.node", key: contextRule.id }, CompactContext));
-    scope.effect(() => scope.sidebarRightTabs.register({ id, kind: id, priority: "extension", title: () => "浏览器" }));
+    scope.effect(() => scope.sidebarRightTabs.register({ id, kind: id, priority: "extension", title: () => "浏览器",
+      guide: [{ id: "open", order: 25, title: () => "浏览器 · DoYourWeb", description: () => "网页引用、应用和连接教程", icon: IconGlobeOutlineRegular }] }));
     scope.slots.inject("sidebar.right.pane.tab", () => scope.slots.register({ name: "sidebar.right.pane.tab", key: id,
-      inject: sessionId => ({ sessionId, service, watchTabs, conversation: scope.get("conversation") }) }, BrowserPanel));
+      inject: sessionId => ({ sessionId, service, watchTabs, preferences, conversation: scope.get("conversation") }) }, BrowserPanel));
     scope.slots.inject("sidebar.right.pane.tab.title", () => scope.slots.register({ name: "sidebar.right.pane.tab.title", key: id }, () => h("span", null, "浏览器")));
+    scope.effect(() => scope.sidebarRightTabs.register({ id: applicationsId, kind: applicationsId, priority: "extension", title: () => "使用程序",
+      guide: [{ id: "open", order: 26, title: () => "使用程序 · DoYourWeb", description: () => "应用引用与会话授权", icon: props => h(BrowserGlyph, props) }] }));
+    scope.slots.inject("sidebar.right.pane.tab", () => scope.slots.register({ name: "sidebar.right.pane.tab", key: applicationsId,
+      inject: sessionId => ({ sessionId, service, watchTabs, preferences, initialView: "apps", panelId: applicationsId, conversation: scope.get("conversation") }) }, BrowserPanel));
+    scope.slots.inject("sidebar.right.pane.tab.title", () => scope.slots.register({ name: "sidebar.right.pane.tab.title", key: applicationsId }, () => h("span", null, "使用程序")));
     // A global navigation entry launches the session-owned native dock. The next frame
     // follows the Conversation's remount; its editor and right pane keep their own lifetimes.
     let frame;
     scope.effect(() => () => cancelAnimationFrame(frame));
-    function LaunchBrowser() {
+    function LaunchPanel({ initialView = "tabs", panelId = id }) {
       const current = Object.values(scope.sessions.list.getSnapshot().byId).find(session => (session.retainedBy?.mainView ?? 0) > 0);
       useEffect(() => {
         if (!current) return;
         scope.layout.selectPanel(null);
-        frame = requestAnimationFrame(() => scope.sidebarRight.openTab(id));
+        frame = requestAnimationFrame(() => scope.sidebarRight.openTab(panelId));
       }, []);
-      return current ? null : h(BrowserPanel, { service, watchTabs, conversation: scope.get("conversation") });
+      return current ? null : h(BrowserPanel, { service, watchTabs, preferences, initialView, panelId, conversation: scope.get("conversation") });
     }
-    scope.slots.inject("main", () => scope.slots.register({ name: "main", key: id }, LaunchBrowser));
-    scope.slots.inject("sidebar.panellist", () => scope.slots.register({ name: "sidebar.panellist", id, order: 25, label: "浏览器" }, IconGlobeOutlineRegular));
+    scope.slots.inject("main", () => scope.slots.register({ name: "main", key: id }, LaunchPanel));
+    scope.slots.inject("main", () => scope.slots.register({ name: "main", key: applicationsId,
+      inject: () => ({ initialView: "apps", panelId: applicationsId }) }, LaunchPanel));
   });
 }

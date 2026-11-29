@@ -49,9 +49,9 @@ test("Remote descriptors carry strict codecs the DSH client gateway mounts", () 
   const strict = codec => codec.mode === "strict" && typeof codec.typeSymbol === "string"
     && codec.typeSymbol.length > 0 && typeof codec.create === "function"
     && typeof codec.create().parse === "function";
-  assert.equal(descriptors.length, 9);
+  assert.equal(descriptors.length, 11);
   for (const descriptor of descriptors) {
-    assert.match(descriptor.id, /^dsh-doyourweb#browserTabs\/(list|access|setAccess|setup|focus|apps|annotationSession|manage|diagnostics)$/);
+    assert.match(descriptor.id, /^dsh-doyourweb#browserTabs\/(list|access|setAccess|appAccess|setAppAccess|setup|focus|apps|annotationSession|manage|diagnostics)$/);
     assert.equal(descriptor.invocation.kind, "direct");
     assert.deepEqual(descriptor.cancellation, { parameter: "signal" });
     assert.ok(strict(descriptor.result), `${descriptor.method} result needs a strict codec`);
@@ -520,14 +520,16 @@ test("both menus show existing tabs with supported icons and preserve other sour
   }
 });
 
-test("an offline browser or failed RPC exposes setup instead of an empty menu", async () => {
+test("offline and failed browser menus open the sidebar without opening a connection page", async () => {
   const BrowserIcon = () => null;
   const sources = [], opened = [];
+  let panelOpens = 0;
   let response = { ok: true, value: { connected: false, tabs: [] } };
   const ctx = { effect: fn => fn(), inputTriggers: { registerSource: source => sources.push(source) },
+    get: key => key === "doyourwebOpenBrowser" ? () => panelOpens++ : key === "remote.browserTabs" ? ctx.remote.browserTabs : undefined,
     remote: { $mount: () => () => {}, browserTabs: {
       list: async () => response,
-      setup: async () => ({ ok: true, value: { url: "http://127.0.0.1:43187/setup" } }),
+      setup: async () => assert.fail("Only the sidebar's Connection settings button may request a setup link"),
     } } };
   applyClient(ctx, { browserIcon: BrowserIcon, tabIcon: () => BrowserIcon });
   const originalWindow = globalThis.window;
@@ -542,15 +544,35 @@ test("an offline browser or failed RPC exposes setup instead of an empty menu", 
       assert.equal(picked instanceof Promise, false, "DSH does not await onPick");
       await Promise.resolve();
     }
-    assert.equal(opened.length, 2);
+    assert.equal(panelOpens, 2);
+    assert.equal(opened.length, 0);
     response = { ok: false, error: { message: "Host disconnected" } };
     const failed = await sources[0].candidates({}, { query: "" });
     assert.match(failed[0].description, /Host disconnected/);
-    assert.equal(failed[0].value, "setup");
+    assert.equal(failed[0].value, "panel");
+    const slash = sources.find(source => source.name === "browser-setup");
+    const command = await slash.candidates({}, { query: "browser" });
+    assert.equal(command[0].value, "panel");
+    slash.onPick({ candidate: command[0] });
+    assert.equal(panelOpens, 3, "/browser remains usable when the host RPC fails");
     assert.deepEqual(await sources[0].candidates({}, { query: "", signal: AbortSignal.abort() }), []);
   } finally { globalThis.window = originalWindow; }
 });
 
+
+test("/usecomputer opens the applications sidebar synchronously without requesting external pages", async () => {
+  const sources = [];
+  let opens = 0;
+  const ctx = { effect: factory => factory(), inputTriggers: { registerSource: source => { sources.push(source); return () => {}; } },
+    remote: { $mount: () => () => {} }, get: key => key === "doyourwebOpenApplications" ? () => opens++ : undefined };
+  applyClient(ctx, { browserIcon: () => null, tabIcon: () => () => null });
+  const source = sources.find(source => source.name === "doyourweb-computer");
+  const candidates = await source.candidates({}, { query: "usecomputer" });
+  assert.equal(candidates[0].name, "usecomputer");
+  assert.deepEqual(source.onPick({ candidate: candidates[0] }), { text: "" });
+  assert.equal(opens, 1);
+  assert.deepEqual(await source.candidates({}, { query: "unmatched" }), []);
+});
 
 test("re-citing a tab refreshes its grant so a long conversation does not lose it", async () => {
   // Eviction is by insertion order. Without the refresh, a tab cited at the start

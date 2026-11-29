@@ -2,6 +2,12 @@
 
 ## 引用与批注
 
+应用控制也提供会话开关：输入 `/usecomputer`，在应用页选择目标程序并开启「允许 Agent 无需 @ 使用应用」。授权只限选定程序，关闭或换目标后原授权失效；手动引用仍保留。右侧「开始」页的「使用程序 · DoYourWeb」同样可打开应用页。「使用教程」列出 `/browser`、`/usecomputer`、`/apps`、`@` 引用和全部浏览器、应用工具。
+
+输入 `/browser`、点击左导航“浏览器”，或选择右侧“开始”页的“浏览器 · DoYourWeb”，都可以打开面板。点击面板上方的“连接设置”才会打开配对网页。“设置”可以隐藏左侧栏入口、修改其名称，保存后立即生效，并保留在当前 DSH 客户端；隐藏入口不影响命令和开始页。
+
+“使用教程”提供连接、引用、批注的示意图，并说明 CDP、WebMCP、MCP/CLI、桌面回退和诊断的工作方式。示意图不读取真实路径、配对码或用户页面。
+
 点 DSH 左导航的“浏览器”，在当前会话右侧查看“网页”“应用”和“打开日志”。点击网页或应用会追加到当前输入草稿，保留已有文字、引用和附件；`@` 菜单仍可使用。写好任务后由你发送。没有打开会话时，可以查看列表和连接设置。
 
 网页、应用、页面批注和主动引用的诊断日志在消息里显示为可展开引用。收纳只影响显示，发送给模型的原始内容不变。
@@ -68,7 +74,9 @@ For navigation, first read the current page, then use the JSON example above: th
 
 Open DoYourWeb in the browser toolbar and select **Stop current page operation** to cancel the active tab's operation, including verification after navigation. `expect` waits up to `timeout` milliseconds for visibility, text, an input value or the exact full URL. The default is 8000 ms. A later read's `lastAction` retains completed steps and any uncertain effects after a stop or timeout.
 
-Open **Browser** in DSH's left navigation to show the current session's right panel. **Pages**, **Apps** and **Open logs** share the panel. Selecting a page or app appends a reference to the current draft, preserving text, references and attachments. The `@` menu remains available; the human sends the draft. Without an open conversation, the panel can still list objects and open setup.
+Use `/browser`, **Browser** in DSH's left navigation, or **浏览器 · DoYourWeb** on the right sidebar's start page to open the panel. **Pages**, **Apps**, **Diagnostics**, **Connection tutorial** and **Settings** share the panel. Selecting a page or app appends a reference to the current draft, preserving text, references and attachments. The `@` menu remains available; the human sends the draft. Without an open conversation, the panel can still list objects and open setup.
+
+Only **Connection settings** opens the pairing webpage. Settings can hide or rename the left navigation entry and persist in the current DSH client. Hiding the entry leaves `/browser` and the start page available. The tutorial uses authored illustrations without real paths or pairing information, and explains CDP, WebMCP, MCP/CLI, desktop fallback and diagnostics.
 
 Page/app context, annotations and explicitly referenced logs display as expandable chips. This changes presentation only; the original serialized model context remains intact.
 
