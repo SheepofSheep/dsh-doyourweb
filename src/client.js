@@ -13,9 +13,9 @@ export function apply(ctx, { browserIcon, tabIcon, appIcon = browserIcon, applic
   ctx.effect(() => ctx.remote.$mount(remoteContribution));
   ctx.effect(() => compactReferences(ctx.inputTriggers));
 
-  function setupCandidate(description) {
+  function browserCandidate(description) {
     return { name: "browser", label: "\u6d4f\u89c8\u5668", description,
-      value: "setup", icon: browserIcon, section: "\u6d4f\u89c8\u5668" };
+      value: "panel", icon: browserIcon, section: "\u6d4f\u89c8\u5668" };
   }
 
   /** The mounted Host-for-Client Remote namespace, or a message the menu can show. */
@@ -37,29 +37,38 @@ export function apply(ctx, { browserIcon, tabIcon, appIcon = browserIcon, applic
     if (signal?.aborted) return [];
     if (signal) watchTabs(refreshCandidates, signal);
     const browserQuery = query && ["browser", "\u6d4f\u89c8\u5668"].includes(query.toLowerCase());
-    const matchesSetup = !query || "browser \u6d4f\u89c8\u5668".includes(query.toLowerCase());
+    const matchesBrowser = !query || "browser \u6d4f\u89c8\u5668".includes(query.toLowerCase());
+    if (slash && browserQuery) return [browserCandidate("打开浏览器侧边栏")];
     let result;
     try {
       result = await namespace().list({ query: browserQuery ? "" : query }, signal);
       if (!result.ok) throw new Error(result.error?.message || "Browser service is unavailable");
     } catch (error) {
       if (signal?.aborted) return [];
-      return [setupCandidate(`\u670d\u52a1\u4e0d\u53ef\u7528: ${error.message}`)];
+      return [browserCandidate(`服务不可用，打开侧边栏查看连接设置：${error.message}`)];
     }
-    if (result.value.connected === false) return [setupCandidate("\u672a\u8fde\u63a5")];
+    if (result.value.connected === false) return [browserCandidate("未连接 · 打开侧边栏查看连接设置")];
     const tabs = result.value.tabs.map(tab => ({
       name: tab.title || tab.url,
       description: `${new URL(tab.url).protocol === "file:" ? "本地 HTML" : new URL(tab.url).hostname} · ${tab.browser}${tab.discarded || tab.frozen || tab.status === "unloaded" ? " · 休眠，打开后可用" : ""}`,
       icon: tabIcon(tab), section: "网页",
       value: JSON.stringify({ ref: formatMention(tab), label: tab.title || tab.url }),
     }));
-    if (slash && matchesSetup) tabs.unshift(setupCandidate("\u8fde\u63a5\u8bbe\u7f6e"));
-    else if (!query && !tabs.length) tabs.push(setupCandidate("\u65e0\u53ef\u7528 HTTP/HTTPS 或本地 HTML \u6807\u7b7e\u9875"));
+    if (slash && matchesBrowser) tabs.unshift(browserCandidate("打开浏览器侧边栏"));
+    else if (!query && !tabs.length) tabs.push(browserCandidate("暂无可用网页 · 打开浏览器侧边栏"));
     return tabs;
   }
 
   function onPick({ candidate }) {
-    if (["setup", "manage"].includes(candidate.value)) {
+    if (candidate.value === "panel") {
+      ctx.get("doyourwebOpenBrowser")?.();
+      return { text: "" };
+    }
+    if (candidate.value === "computer") {
+      ctx.get("doyourwebOpenApplications")?.();
+      return { text: "" };
+    }
+    if (candidate.value === "manage") {
       let service;
       try { service = namespace(); }
       catch (error) { console.error("dsh-doyourweb", error); return { text: "" }; }
@@ -127,5 +136,8 @@ export function apply(ctx, { browserIcon, tabIcon, appIcon = browserIcon, applic
     // DSH chains .then() directly; even local candidate lists must be async.
     candidates: async (_session, { query = "" }) => !query || "apps 应用 doyourweb".includes(query.toLowerCase())
       ? [{ name: "apps", label: "应用管理", description: "连接器与安装确认", value: "manage", section: "DoYourWeb", icon: appIcon }] : [], onPick }));
+  ctx.effect(() => ctx.inputTriggers.registerSource({ trigger: "/", name: "doyourweb-computer", showGroupTitle: false,
+    candidates: async (_session, { query = "" }) => !query || "usecomputer 使用程序 应用控制".includes(query.toLowerCase())
+      ? [{ name: "usecomputer", label: "使用程序", description: "打开应用侧栏，选择程序并设置会话授权", value: "computer", section: "DoYourWeb", icon: appIcon }] : [], onPick }));
   return watchTabs;
 }

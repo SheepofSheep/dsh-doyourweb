@@ -2,7 +2,7 @@
 
 Reference and control your existing, logged-in Chrome and Edge tabs from DeepSeek Harness, with compact page context and batched browser actions.
 
-Version `0.2.6` fixes packaged plugin startup and screenshots for nested Shadow DOM annotations. It also adds optional browser access for the current conversation. See [browser workflow and diagnostics](docs/browser-workflow.md#english) and [app control](docs/annotations-and-apps.md#english).
+Version `0.2.7` adds `/usecomputer`, optional application access for the current conversation, sidebar navigation settings and an illustrated guide to every plugin command and tool. See [browser workflow and diagnostics](docs/browser-workflow.md#english) and [app control](docs/annotations-and-apps.md#english).
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,11 +25,11 @@ Browser tasks often depend on pages you have already opened and accounts you hav
 
 The project has two parts: a DSH plugin and a companion Manifest V3 extension. The plugin adds browser references to the native `@` and `/` menus; the extension supplies tab metadata and browser control. Once paired, the extension reconnects in the background without keeping its popup open.
 
-Current version: **0.2.6** for both the package and browser extension. See the [changelog](CHANGELOG.md).
+Current version: **0.2.7** for both the package and browser extension. See the [changelog](CHANGELOG.md).
 
 ## 02 · Preview
 
-1. Use `/browser` to open the connection page and locate the extension folder.
+1. Use `/browser` to open the sidebar, then select **Connection settings** to locate the extension folder and pair.
 2. Load the extension in Chrome or Edge, then approve its matching six-digit pairing code.
 3. Open **Browser** from the left navigation, or use `@`, to add an existing page to the current chat draft. Send the draft when ready.
 
@@ -142,7 +142,7 @@ This requires a published package. If the registry returns `404`, use the local 
 ### Build and Install Locally
 
 ```sh
-git clone --branch ver0.2.6 https://github.com/SheepofSheep/dsh-doyourweb.git
+git clone --branch ver0.2.7 https://github.com/SheepofSheep/dsh-doyourweb.git
 cd dsh-doyourweb
 npm ci
 npm run build
@@ -154,18 +154,18 @@ In DSH, open **Plugins > Add Plugin** and enter the **absolute path to this buil
 
 First install and enable `dsh-doyourweb` in DSH **Plugins > Add plugin**, then connect the companion browser extension, then reference a page in chat. These are separate steps; installing the plugin does not install or pair the extension.
 
-Once enabled, **Browser** in the left navigation opens the page panel; **Connection settings** opens pairing. Alternatively, type `/browser` in the composer and select **Browser**. The `@` menu should offer the browser setup candidate even before the extension is installed or connected. After pairing, use the panel or `@page title` to reference a page.
+Use `/browser`, **Browser** in the left navigation, or **浏览器 · DoYourWeb** on the right sidebar’s start page to open the panel. Only **Connection settings** inside the panel opens the pairing webpage. Before connecting the extension, the browser candidate in the `@` menu also opens the panel. After pairing, use the panel or `@page title` to reference a page.
 
 If both the navigation entry and `/browser` candidate are missing, check that the plugin is installed and enabled, fully quit DSH including the system tray, then restart. If still missing, report the full DSH build, plugin version, missing entry location and loading errors. If the entry shows **Not connected**, open setup and follow the pairing steps below. For **Service unavailable**, inspect plugin loading errors and the local bridge service before retrying pairing.
 
-1. Enter `/browser` in DSH and open the local connection page.
+1. Enter `/browser` to open the panel, then select **Connection settings** to open the local pairing page. **使用教程** provides illustrated instructions inside the panel.
 2. Open `edge://extensions` or `chrome://extensions`, enable developer mode, and load the project's `extension/` folder as an unpacked extension.
 3. Compare the extension popup's six-digit code with the pending request on the connection page, then approve it.
 4. Return to DSH, select a tab with `@`, and send your request.
 
 The extension popup and pairing page do not need to remain open. Installing the DSH plugin does not install the browser extension automatically.
 
-Open approval windows from DSH: `/browser` for browser pairing and `/apps` for application management. A directly opened local URL shows instructions without granting approval access. DSH opens a scoped, single-use link that expires after one minute; the resulting confirmation window lasts 30 minutes. Reopen it from DSH if it expires. An already paired extension continues reconnecting automatically.
+Open approval windows from DSH: **Connection settings** in the browser panel for pairing and `/apps` for application management. A directly opened local URL shows instructions without granting approval access. DSH opens a scoped, single-use link that expires after one minute; the resulting confirmation window lasts 30 minutes. Reopen it from DSH if it expires. An already paired extension continues reconnecting automatically.
 
 After upgrading the DSH plugin, fully quit DSH from its tray/background process and relaunch it so the new host module is loaded.
 
@@ -184,6 +184,12 @@ The data directory is `<DSH_HOME>/browser-tabs/`, or `~/.dsh/browser-tabs/` when
 <a id="usage"></a>
 
 ### Usage
+
+Use `/usecomputer` or **使用程序 · DoYourWeb** on the right sidebar's start page to open the applications panel. Open the target program, choose its window under **目标应用**, then enable **允许 Agent 无需 @ 使用应用**. This is off by default and applies only to the current conversation and chosen application. Disabling or changing the target revokes the previous scope; restarting the plugin resets it. Manual `@` references remain valid. The agent uses `app_find` to obtain the target before discovering and connecting a suitable interface. Connector installation, foreground input and sensitive operations retain their existing approval rules.
+
+The three chat commands are `/browser` for the browser panel, `/usecomputer` for the applications panel, and `/apps` for connector and installation management. **使用教程** documents these commands, `@` references and every agent tool, with authored illustrations for browser connection, page references, annotations and application access.
+
+The panel’s **设置** tab lets you hide the left navigation entry and change its label. Select **保存入口设置** to apply. Preferences persist in the current DSH client across reloads and restarts. `/browser` and the right sidebar’s start page remain available when the entry is hidden; a blank name restores **浏览器**. **使用教程** contains authored illustrations for connection, page references and annotations, with brief explanations of CDP, WebMCP, MCP/CLI and desktop fallback. It uses fixed examples without real paths or pairing information.
 
 The left navigation's **浏览器** button opens the native right panel with pages, apps and diagnostics. Clicking an item inserts a reference into the current draft; it does not send it. The `@` menu remains available. Page/app context, annotations and explicitly referenced logs display as compact expandable chips while preserving their full model payload. Diagnostics stay in local memory (600 metadata entries), can be paused, cleared or exported, and only enter a draft when you choose to reference them. The annotation toolbar can collapse its editor or park at the page edge; parking stops picking and keeps the unfinished note and position for restoration.
 
@@ -284,7 +290,7 @@ lib/                 Generated build output, not tracked in Git
 
 **Local trust.** Approval links are issued through DSH's authenticated client connection; the public bridge pages expose no approval credentials. Browser Origin headers alone do not authorize management or pairing. This is not an operating-system isolation boundary against a process with the same user's access to DSH credentials, memory or files.
 
-Existing pairing tokens are preserved on upgrade. The new approval entry point does not revoke a token previously exposed or issued incorrectly. There is currently no host-side per-browser revocation control; the extension's **Unpair** only removes its own saved copy. To revoke all old browser tokens, stop DSH, move or remove `<DSH_HOME>/browser-tabs/pairing.json`, then restart DSH. In each trusted extension, choose **Unpair** and pair again through DSH `/browser`. Other local data, including screenshots, need not be removed.
+Existing pairing tokens are preserved on upgrade. The new approval entry point does not revoke a token previously exposed or issued incorrectly. There is currently no host-side per-browser revocation control; the extension's **Unpair** only removes its own saved copy. To revoke all old browser tokens, stop DSH, move or remove `<DSH_HOME>/browser-tabs/pairing.json`, then restart DSH. In each trusted extension, choose **Unpair** and open DSH `/browser` and select **Connection settings** to pair again. Other local data, including screenshots, need not be removed.
 
 <details>
 <summary>Development checks</summary>

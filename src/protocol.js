@@ -90,6 +90,11 @@ const invocations = [
       : { sessionId: "string", enabled: "boolean", profile: "string", windowId: "number" }),
     result: result(`browserTabs/${method}`, { enabled: "boolean", profile: "string", windowId: "number", windows: "array" }),
   })),
+  ...["appAccess", "setAppAccess"].map(method => ({
+    method, parameters: request(`browserTabs/${method}`, method === "appAccess" ? { sessionId: "string" }
+      : { sessionId: "string", enabled: "boolean", app: "string" }),
+    result: result(`browserTabs/${method}`, { enabled: "boolean", app: "string", apps: "array" }),
+  })),
   { method: "setup", parameters: request("browserTabs/setup", {}),
     result: result("browserTabs/setup", { url: "string", extensionPath: "string" }) },
   { method: "focus", parameters: request("browserTabs/focus", { ref: "string" }),

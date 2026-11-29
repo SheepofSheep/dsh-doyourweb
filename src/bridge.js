@@ -223,7 +223,7 @@ export class BrowserBridge extends EventEmitter {
       ${connected ? `<section class="success"><h2>连接已就绪</h2><p>回到 DSH，在输入框键入 <kbd>@</kbd>，选择需要使用的标签页。</p><p class="hint">已连接 ${this.profiles.size} 个浏览器配置。需要标注页面时，打开扩展并点击「批注当前页面」。</p></section><details><summary>连接另一个浏览器</summary>${install}</details>` : `<section class="card">${pending.length ? `<details><summary>扩展已发来请求 · 查看安装步骤</summary>${install}</details>` : install}</section>`}
       ${!connected || requests ? `<section class="card step"><span class="number">2</span><div><h2>核对验证码，确认连接</h2><p>与扩展弹窗中的 6 位验证码一致后，点击允许。每个验证码只属于一个请求。</p>${requests ? `<ul class="requests">${requests}</ul>` : `<div class="waiting"><span class="dot"></span>等待扩展发来请求…</div><p class="hint">安装后会自动出现，无需手动输入验证码。</p>`}</div></section>` : ""}
       <details class="help"><summary>连接帮助与本地 HTML</summary><p>浏览器限制网页直接打开扩展管理页，请复制地址后粘贴到地址栏。</p><p>如果扩展显示 OFF，请打开扩展弹窗，检查连接开关，并在「连接设置」将端口设为 <code>${this.port}</code>。</p><p>本地 HTML：在扩展详情中开启「允许访问文件网址」，再用 @ 选择已打开的文件标签页。</p><p>扩展只连接本机，不读取 Cookie；只有在对话中引用的页面才允许操作。</p></details>
-      <p id="approval-status" role="status">批准连接前，请从 DSH 的 /browser 菜单打开本页。</p>
+      <p id="approval-status" role="status">批准连接前，请在 DSH 输入 /browser，再点击侧边栏的“连接设置”打开本页。</p>
       <footer><span>DSH DoYourWeb · 本机连接</span><a href="/setup">刷新状态</a></footer></main>`;
     const script = `
       ${approvalScript("setup")}
@@ -432,7 +432,7 @@ export class BrowserBridge extends EventEmitter {
   resolve(ref) {
     const { profile: id, tabId } = parseRef(ref);
     const profile = this.profiles.get(id);
-    if (!profile) throw new Error("Browser extension is offline or its browser session ended. Open /browser to connect, then select the tab with @ again.");
+    if (!profile) throw new Error("Browser extension is offline or its browser session ended. Open /browser, click Connection settings in the sidebar to reconnect, then select the tab with @ again.");
     const tab = profile.tabs.get(tabId);
     if (!tab) throw new Error("Referenced browser tab is closed or unsupported. Select a tab with @ again.");
     return { profile, tab, tabId };

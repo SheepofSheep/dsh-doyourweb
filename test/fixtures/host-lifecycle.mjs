@@ -5,6 +5,7 @@ import { apply } from "../../src/host.js";
 import { BrowserEngine } from "../../src/engine.js";
 import { BrowserBridge } from "../../src/bridge.js";
 import { WebMCP } from "../../src/webmcp.js";
+import { Applications } from "../../src/apps/service.js";
 
 async function openPort(port = 0) {
   const server = createServer();
@@ -30,7 +31,83 @@ try {
   await closePort(probe);
   const plugin = { name: "browser-tabs-test", inject: ["tools", "typert"],
     apply: ctx => apply(ctx, { home: process.argv[2], port, ...(process.argv[3] === "small-budget" ? { snapshotChars: 400 } : {}) }) };
-  if (process.argv[3] === "session-access") {
+  if (process.argv[3] === "application-access") {
+    const firstApp = { ref: "dsh-app://11111111-1111-4111-8111-111111111111/aaaaaaaaaaaaaaaaaaaaaaaa", name: "Editor", title: "Example document" };
+    const secondApp = { ref: "dsh-app://11111111-1111-4111-8111-111111111111/bbbbbbbbbbbbbbbbbbbbbbbb", name: "Viewer", title: "Example page" };
+    let available = [firstApp, secondApp], lastSignal, started;
+    Applications.prototype.list = async () => available;
+    Applications.prototype.discover = async (ref, options) => { lastSignal = options.signal; return { app: ref }; };
+    Applications.prototype.connect = async () => ({ status: "pending_approval", plan: "example-plan" });
+    Applications.prototype.call = async (ref, args, execution) => {
+      lastSignal = execution.signal;
+      if (args.tool === "hold") return new Promise((_resolve, reject) => {
+        execution.signal.addEventListener("abort", () => reject(execution.signal.reason), { once: true });
+        started();
+      });
+      return { app: ref };
+    };
+    Applications.prototype.desktop = Applications.prototype.type = Applications.prototype.mouse = async (ref, _args, execution) => {
+      lastSignal = execution.signal; return { app: ref };
+    };
+    const fiber = root.plugin(plugin); await fiber.await();
+    const service = root.get("browserTabs"), agent = { session: { id: "application-session" } }, other = { session: { id: "other-session" } };
+    const find = (actor = agent) => tools.get("app_find").execute({}, { agent: actor });
+    const call = (ref, actor = agent, tool = "inspect") => tools.get("app_call").execute({ app: ref, connection: "fixture", tool }, { agent: actor });
+    const setting = { sessionId: agent.session.id, app: firstApp.ref };
+    assert.equal((await service.appAccess(setting)).enabled, false);
+    await assert.rejects(find(), /Enable application access/);
+    await assert.rejects(call(firstApp.ref), /not authorized/);
+    await assert.rejects(service.setAppAccess({ sessionId: agent.session.id, enabled: true, app: "missing" }), /unavailable/);
+    await service.setAppAccess({ ...setting, enabled: false });
+    await assert.rejects(find(), /Enable application access/);
+    await service.setAppAccess({ ...setting, enabled: true });
+    assert.deepEqual(await find(), { status: "authorized", app: firstApp.ref, label: firstApp.name, title: firstApp.title });
+    await assert.rejects(find(other), /Enable application access/);
+    await assert.rejects(call(firstApp.ref, other), /not authorized/);
+    await assert.rejects(call(secondApp.ref), /not authorized/);
+    for (const name of ["app_discover", "app_desktop", "app_type", "app_mouse"]) {
+      const args = { app: firstApp.ref, ...(name === "app_type" ? { snapshot: "fixture", text: "Example" } : {}),
+        ...(name === "app_mouse" ? { snapshot: "fixture", steps: [{ action: "click", x: 1, y: 1 }] } : {}) };
+      assert.deepEqual(await tools.get(name).execute(args, { agent }), { app: firstApp.ref });
+    }
+    assert.deepEqual(await tools.get("app_connect").execute({ app: firstApp.ref, connector: "needs-approval" }, { agent }),
+      { status: "pending_approval", plan: "example-plan" }, "application scope does not bypass connector approval");
+    const plain = { id: "plain", source: { kind: "user" }, content: [{ type: "text", text: "Read the selected program" }] };
+    const prepared = await root.waterfall("agent/pre-step", { agent, messages: [plain] }, () => Promise.resolve({ kind: "enter", messages: [plain] }));
+    assert.match(JSON.stringify(prepared.messages), new RegExp(firstApp.ref));
+    await call(firstApp.ref);
+    const firstSignal = lastSignal;
+    await service.setAppAccess({ ...setting, app: secondApp.ref, enabled: true });
+    assert.equal(firstSignal.aborted, true);
+    await assert.rejects(call(firstApp.ref), /not authorized/);
+    assert.deepEqual(await call(secondApp.ref), { app: secondApp.ref });
+    await service.setAppAccess({ ...setting, enabled: true });
+    const pendingStart = new Promise(resolve => { started = resolve; });
+    const pending = call(firstApp.ref, agent, "hold");
+    const cancelled = assert.rejects(pending, /Application access for this conversation changed/);
+    await pendingStart;
+    const disabling = service.setAppAccess({ ...setting, enabled: false });
+    assert.equal(lastSignal.aborted, true, "disable cancels before waiting for another inventory read");
+    await disabling;
+    await cancelled;
+    await assert.rejects(call(firstApp.ref), /not authorized/, "generated context must not turn a scope grant into a manual grant");
+    const manual = { id: "manual", source: { kind: "user" }, content: [{ type: "text", text: firstApp.ref }] };
+    await root.waterfall("agent/pre-step", { agent, messages: [manual] }, () => Promise.resolve({ kind: "enter", messages: [manual] }));
+    assert.deepEqual(await call(firstApp.ref), { app: firstApp.ref }, "manual references remain usable with application access off");
+    await service.setAppAccess({ ...setting, app: secondApp.ref, enabled: true });
+    await call(secondApp.ref);
+    const disappearedSignal = lastSignal;
+    available = [firstApp];
+    assert.equal((await service.appAccess(setting)).enabled, false);
+    assert.equal(disappearedSignal.aborted, true);
+    await assert.rejects(call(secondApp.ref), /not authorized/);
+    await fiber.dispose();
+    available = [firstApp, secondApp];
+    const restarted = root.plugin(plugin); await restarted.await();
+    await assert.rejects(find(), /Enable application access/);
+    await restarted.dispose();
+    console.log("PASS: application access scopes tools, preserves approvals and manual references, cancels on revoke and resets on restart.");
+  } else if (process.argv[3] === "session-access") {
     let bridge, answer, readSignal, navigationRevision = 1;
     const start = BrowserBridge.prototype.start;
     BrowserBridge.prototype.start = async function () { bridge = this; return start.call(this); };

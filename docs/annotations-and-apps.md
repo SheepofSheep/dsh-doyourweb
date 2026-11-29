@@ -6,6 +6,10 @@
 
 ## 本地试用
 
+当前源码还提供 `/usecomputer`，打开侧边栏的应用页；右侧「开始」页也有「使用程序 · DoYourWeb」卡片。打开目标程序，在「目标应用」中选定窗口，开启「允许 Agent 无需 @ 使用应用」后，可直接发送任务。`app_find` 只取得这个会话中已选定的程序，不会授权其他应用。关闭或更换目标会撤销原来的放权，并取消相关执行信号；手动 `@` 引用仍可继续使用。会话放权不跳过连接器安装、前台输入和敏感操作的确认。
+
+`/browser` 打开浏览器面板，点击其中的「连接设置」才打开配对网页；`/usecomputer` 打开应用面板；`/apps` 打开管理网页。「使用教程」提供完整指令、全部 Agent 工具及使用步骤。应用放权默认关闭，不跨会话共享，重启插件后清空。
+
 日常使用可在 DSH 的“插件 → 添加插件”中选择 npm 官方源，安装 `dsh-doyourweb`。需要本地开发时，按以下步骤操作：
 
 1. 在项目中执行 `npm ci`、`npm run build`。
@@ -166,7 +170,7 @@ MCP、CLI 或桌面操作超时后，可能已经发生修改。插件记录不�
 
 ## English
 
-Version `0.1.3` supports installation from npm as `dsh-doyourweb`, or from a locally built project directory. Fully exit DSH from the system tray, restart it, and reload the Chrome/Edge extension after an upgrade. Do not run two plugin copies on the same port. `/apps` opens the local manager; `/browser` remains the pairing entry.
+Version `0.1.3` supports installation from npm as `dsh-doyourweb`, or from a locally built project directory. Fully exit DSH from the system tray, restart it, and reload the Chrome/Edge extension after an upgrade. Do not run two plugin copies on the same port. `/apps` opens the local manager; `/browser` opens the browser panel; select **Connection settings** inside it to open pairing.
 
 **Annotations:** open the target DSH conversation, then choose “批注当前页面” in the extension popup. The same entry works after switching tabs and resumes a draft on the original loaded page. Add comments to the chat draft before reloading or navigating away. Pick an element, write a comment and press Enter or click “加入聊天草稿” to append it with an optional cropped image. Press Enter in chat to send. Shift+Enter inserts a newline. If several DSH conversations are open, the popup can reuse an existing tab binding for one of those conversations. If none match, keep one destination conversation open or use `browser_annotate` from the destination conversation. Metadata includes URL, selector, selected computed styles, visible text and bounds. Cross-origin frame selection and document-root Shadow DOM selectors are limited. Image attachments require an image-capable model.
 
