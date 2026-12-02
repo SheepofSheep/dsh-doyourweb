@@ -112,13 +112,21 @@ export class Applications {
     await this.inventory.resolve(ref, signal, { window: false });
     if (!this.candidates.get(ref)?.has(id)) await this.discover(ref, { signal });
     let c = this.candidates.get(ref)?.get(id); if (!c) throw new Error("Connector is not in this application's discovery results");
+    const baseFingerprint = fingerprint(c);
+    const saved = this.settings.installations[id];
+    if (saved?.command && (saved.baseFingerprint === baseFingerprint || (!c.package && saved.fingerprint === baseFingerprint))) {
+      try {
+        await access(saved.command);
+        return { ...c, command: saved.command, installed: true, ...(saved.integrity ? { integrity: saved.integrity } : {}),
+          ...(saved.dependencyLock ? { dependencyLock: saved.dependencyLock } : {}), sourceFingerprint: saved.fingerprint, baseFingerprint };
+      } catch { /* Removed installation needs reinstall approval. */ }
+    }
     c = await preparePackage(c, signal, { home: this.home });
     const sourceFingerprint = fingerprint(c);
-    const saved = this.settings.installations[id];
-    if (saved?.fingerprint === fingerprint(c)) {
+    if (saved?.fingerprint === sourceFingerprint) {
       try { await access(saved.command); c = { ...c, command: saved.command, installed: true }; } catch { /* Removed installation needs reinstall approval. */ }
     }
-    return { ...c, sourceFingerprint };
+    return { ...c, sourceFingerprint, baseFingerprint };
   }
   async invalidateConnector(id, app) {
     const revisions = app ? this.scopedRevisions : this.revisions, revisionKey = app ? `${app}:${id}` : id;
@@ -167,7 +175,9 @@ export class Applications {
         kind: c.kind, command: c.command, args: c.args, cwd: c.cwd, url: c.url, package: c.package, install: c.installed ? undefined : c.install,
         dependencyLock: c.dependencyLock ? { sha256: c.dependencyLock.sha256, packages: c.dependencyLock.packages } : undefined,
         desktopAccess: c.kind === "desktop" ? "读取此窗口、截图及鼠标键盘操作；默认不切换前台" : undefined,
-        warning: "连接器会运行本机代码。npm 安装禁用生命周期脚本；不自动接受系统提权或软件许可。" }, null, 2);
+        warning: c.package?.type === "pypi"
+          ? "连接器会运行本机代码。PyPI 安装不锁定传递依赖或源码构建脚本，请先核对来源；不自动接受系统提权或软件许可。"
+          : "连接器会运行本机代码。npm 安装禁用生命周期脚本；不自动接受系统提权或软件许可。" }, null, 2);
       try {
         const answer = await this.ask({ agent: execution.agent, signal: execution.signal,
           questions: [{ id: plan.id, header: "应用连接", question, detail, options: [{ label: "允许" }, { label: "拒绝" }] }] });
@@ -214,7 +224,13 @@ export class Applications {
     if (!c.installed) {
       c = await this.install(c, this.home, signal);
       this.checkPlan(plan);
-      this.settings.installations[c.id] = { fingerprint: plan.fingerprint, command: c.command };
+      this.settings.installations[c.id] = {
+        fingerprint: plan.fingerprint,
+        baseFingerprint: c.baseFingerprint || plan.candidate.baseFingerprint,
+        command: c.command,
+        ...(c.integrity ? { integrity: c.integrity } : {}),
+        ...(c.dependencyLock ? { dependencyLock: { sha256: c.dependencyLock.sha256, packages: c.dependencyLock.packages } } : {}),
+      };
       await this.persist();
     }
     let transport;

@@ -245,16 +245,23 @@ export class BrowserEngine {
           throw new Error("Snapshot is stale. Use the latest DOM snapshot for this tab; a new read without cursor replaces it, while cursor pages and reads of other tabs do not. Call browser_read before acting; no actions were performed.");
         }
         if (state.refsAvailable === false && options.steps.some(step => step.ref || step.toRef)) throw new Error("Handle receipt withheld element refs. Read its cursor before using refs, or continue with selectors; old refs must not be reused.");
-        for (const step of options.steps) if (step.op === "navigate") {
-          if (!step.value?.trim()) throw new Error('navigate requires a URL in step.value, for example {"op":"navigate","value":"https://example.com"}; url and target are not supported. No actions were performed.');
-          if (!canControl(step.value)) throw new Error("navigate step.value must be an HTTP/HTTPS or local file URL. No actions were performed.");
-          pageAccess?.assertUrl(step.value);
+        for (const step of options.steps) {
+          if (step.op === "navigate") {
+            if (!step.value?.trim()) throw new Error('navigate requires a URL in step.value, for example {"op":"navigate","value":"https://example.com"}; url and target are not supported. No actions were performed.');
+            if (!canControl(step.value)) throw new Error("navigate step.value must be an HTTP/HTTPS or local file URL. No actions were performed.");
+            pageAccess?.assertUrl(step.value);
+          } else if (["fill", "press", "select"].includes(step.op) && typeof step.value !== "string") {
+            throw new Error(`${step.op} requires a string in step.value. No actions were performed.`);
+          }
         }
         for (const [index, step] of options.steps.entries()) if (step.op === "upload" || step.op === "drop" && step.files) {
           if (!Array.isArray(step.files) || !step.files.length || step.files.length > 20) throw new Error("Upload requires 1-20 explicitly authorized absolute file paths");
           const files = [];
           for (const file of step.files) {
-            if (typeof file !== "string" || !path.isAbsolute(file)) throw new Error("Upload paths must be absolute local files");
+            if (typeof file !== "string" || !path.isAbsolute(file)
+              || (process.platform === "win32" && !/^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(file))) {
+              throw new Error("Upload paths must be absolute local files");
+            }
             const resolved = await realpath(file);
             if (!(await stat(resolved)).isFile()) throw new Error("Upload requires a regular file, not a directory");
             await access(resolved, constants.R_OK); files.push(resolved);

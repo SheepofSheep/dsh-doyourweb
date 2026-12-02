@@ -35,4 +35,7 @@ test("popup remains usable after file access rejection and preserves action erro
   assert.match(element("#status").textContent, /保存失败/, "successful status polling must not erase an action error");
   await element("#enabled").listeners.change();
   assert.match(element("#status").textContent, /已连接/);
+  await element("#manage").listeners.click();
+  assert.equal(element("#page-feedback").hidden, false);
+  assert.match(element("#page-feedback").textContent, /\/apps/);
 });

@@ -3,36 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>DSH DoYourWeb</title>
   <link rel="stylesheet" href="popup.css">
   <script type="module" src="popup.js"></script>
 </head>
 <body>
   <header>
-    <h1>DSH DoYourWeb</h1>
-    <label class="connection-toggle"><input id="enabled" type="checkbox">连接 DSH</label>
+    <div class="brand">
+      <img src="icons/icon-32.png" width="24" height="24" alt="" class="brand-icon">
+      <h1>DSH DoYourWeb</h1>
+    </div>
+    <label class="connection-toggle"><span>连接 DSH</span><input id="enabled" type="checkbox" role="switch" class="switch"></label>
     <output id="status" aria-live="polite">正在检查连接…</output>
     <p id="compatibility" class="hint" role="status" hidden></p>
   </header>
   <div class="row utility-actions">
-    <button id="annotate" class="primary" disabled>批注当前页面</button>
-    <button id="manage">应用管理</button>
+    <button type="button" id="annotate" class="primary" disabled>批注当前页面</button>
+    <button type="button" id="manage" title="复制 /apps 指令，在 DSH 对话框中打开应用管理">应用管理 (/apps)</button>
   </div>
-  <button id="stop-operation" class="quiet" disabled>停止当前页操作</button>
+  <button type="button" id="stop-operation" class="quiet" disabled>停止当前页操作</button>
   <p id="page-feedback" class="hint" role="status" hidden></p>
   <div id="pairing" hidden>
-    <p class="hint">在 DSH 输入 /browser 打开连接设置，核对验证码后点击“允许”完成配对。</p>
+    <p class="hint">在 DSH 输入 <code>/browser</code> 打开“连接设置”，核对下方验证码一致后点击“允许”。</p>
     <code id="code"></code>
   </div>
-  <button id="setup">查看连接状态</button>
+  <button type="button" id="setup">查看连接状态</button>
   <details class="connection-settings">
     <summary>连接设置</summary>
     <div class="row">
       <label for="port">DSH 端口</label>
-      <input id="port" type="number" min="1" max="65535">
-      <button id="save-port">保存</button>
+      <input id="port" type="number" min="1" max="65535" required>
+      <button type="button" id="save-port">保存</button>
     </div>
-    <div class="row"><button id="unpair" hidden>解除配对</button></div>
+    <div class="row"><button type="button" id="unpair" hidden>解除配对</button></div>
     <p class="hint" id="file-access"></p>
     <p class="hint" id="version"></p>
   </details>

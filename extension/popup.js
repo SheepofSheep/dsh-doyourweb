@@ -76,7 +76,19 @@ for (const [button, type] of [[annotate, "annotate"], [stop, "stop-operation"]])
   } catch (error) { pageFeedback.textContent = error.message; }
   finally { pageActionPending = false; stop.disabled = annotate.disabled = !connected; }
 });
-document.querySelector("#manage").addEventListener("click", () => void send({ type: "manage" }).catch(showError));
+document.querySelector("#manage").addEventListener("click", async () => {
+  pageFeedback.hidden = false;
+  let copied = false;
+  try {
+    if (globalThis.navigator?.clipboard?.writeText) {
+      await globalThis.navigator.clipboard.writeText("/apps");
+      copied = true;
+    }
+  } catch { /* Clipboard may be unavailable outside user gesture or in test harnesses. */ }
+  pageFeedback.textContent = copied
+    ? "已复制 /apps。请在 DSH 对话框输入 /apps 打开已验证的应用管理页。"
+    : "请在 DSH 对话框输入 /apps 打开应用管理页（扩展弹窗无法直接绕过 DSH 确认打开）。";
+});
 
 async function send(message) {
   statusError = false;
@@ -105,7 +117,7 @@ await refresh().catch(showError);
 // Each tick wakes the MV3 worker, so poll only while the popup is actually visible
 // and stop as soon as it is hidden.
 let timer;
-const startPolling = () => { clearInterval(timer); timer = setInterval(() => void refresh().catch(showError), 2000); };
+const startPolling = () => { clearInterval(timer); timer = setInterval(() => void refresh().catch(showError), 1000); };
 const stopPolling = () => clearInterval(timer);
 document.addEventListener("visibilitychange", () => document.hidden ? stopPolling() : startPolling());
 window.addEventListener("pagehide", stopPolling, { once: true });

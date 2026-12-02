@@ -101,6 +101,15 @@ try {
     assert.equal((await service.appAccess(setting)).enabled, false);
     assert.equal(disappearedSignal.aborted, true);
     await assert.rejects(call(secondApp.ref), /not authorized/);
+    // Direct one-switch mode: enabling without pinning an app immediately authorizes via app_find.
+    available = [firstApp, secondApp];
+    assert.equal((await service.setAppAccess({ sessionId: agent.session.id, enabled: true })).enabled, true);
+    const foundAll = await tools.get("app_find").execute({}, { agent });
+    assert.equal(foundAll.status, "authorized");
+    assert.equal(foundAll.apps.length, 2);
+    assert.deepEqual(await call(secondApp.ref), { app: secondApp.ref });
+    await service.setAppAccess({ sessionId: agent.session.id, enabled: false });
+    await assert.rejects(call(secondApp.ref), /not authorized/);
     await fiber.dispose();
     available = [firstApp, secondApp];
     const restarted = root.plugin(plugin); await restarted.await();
@@ -193,6 +202,10 @@ try {
     assert.equal(scopedSignal.aborted, true);
     await assert.rejects(inspect(existing.ref), /not referenced by the user/);
     assert.deepEqual(await inspect(opened.ref), { tab: opened.ref, scoped: false }, "manual grants survive revocation");
+    // Direct one-switch mode: enabling without selecting a specific window works across connected windows.
+    assert.equal((await browser.setAccess({ sessionId: agent.session.id, enabled: true })).enabled, true);
+    assert.deepEqual(await open.execute({ url: opened.url }, { agent }), { status: "authorized", tab: opened.ref, title: opened.title, url: opened.url });
+    assert.equal((await browser.setAccess({ sessionId: agent.session.id, enabled: false })).enabled, false);
     await fiber.dispose();
     console.log("PASS: session browser tools scope new tabs and native tab selections and preserve manual references.");
   } else if (process.argv[3] === "original-input") {
@@ -303,6 +316,13 @@ try {
     assert.deepEqual((await upload.execute(args, { agent })).uploaded, args.files);
     await assert.rejects(upload.execute({ ...args, files: ["C:\\secret.txt"] }, { agent }), /exact absolute file path/);
     await assert.rejects(upload.execute({ ...args, files: ["C:\\files\\report.tx"] }, { agent }), /exact absolute file path/);
+    // A path substring inside a URL or another path must never authorize local disclosure.
+    const urlMessage = { id: "upload-url", source: { kind: "user" }, content: [{ type: "text", text: "Check https://example.com/etc/passwd and C:\\dir\\sub\\note.txt" }] };
+    await root.waterfall("agent/pre-step", { agent, messages: [urlMessage] }, () => Promise.resolve({ kind: "enter", messages: [urlMessage] }));
+    await assert.rejects(upload.execute({ ...args, files: ["/etc/passwd"] }, { agent }), /exact absolute file path|drive letter or UNC root/);
+    if (process.platform === "win32") {
+      await assert.rejects(upload.execute({ ...args, files: ["\\sub\\note.txt"] }, { agent }), /drive letter or UNC root/);
+    }
     await assert.rejects(upload.execute(args, { agent: { session: { id: "other" } } }), /No browser tab is authorized/);
     const tool = { id: "tool-path", source: { kind: "tool" }, content: [{ type: "text", text: "C:\\secret.txt" }] };
     await root.waterfall("agent/pre-step", { agent, messages: [tool] }, () => Promise.resolve({ kind: "enter", messages: [tool] }));

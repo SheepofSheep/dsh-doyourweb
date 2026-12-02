@@ -9,38 +9,42 @@ export function installAnnotator({ binding, title = "DSH DoYourWeb", active = fa
   }
   const host = document.createElement("div");
   host.dataset.dshAnnotation = "toolbar";
-  host.style.cssText = 'all:initial;font:14px/1.5 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink,#242424);color-scheme:light dark;position:fixed;right:8px;top:8px;max-width:calc(100vw - 16px);z-index:2147483647;display:flex;flex-direction:column;max-height:calc(100dvh - 16px);background:var(--ground,#fff);border-radius:16px;box-shadow:0 4px 20px #0002;overflow:hidden';
+  host.style.cssText = 'all:initial;font:14px/1.5 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink,#1b1d22);color-scheme:light dark;position:fixed;right:10px;top:10px;max-width:calc(100vw - 20px);z-index:2147483647;display:flex;flex-direction:column;max-height:calc(100dvh - 20px);background:var(--ground,#fff);border-radius:18px;box-shadow:0 8px 28px #0002;overflow:hidden';
   const root = host.attachShadow({ mode: "closed" });
   const style = document.createElement("style");
   style.textContent = `
-    :host{--ink:#242424;--muted:#666;--ground:#fff;--surface:#f4f4f4;--line:#d8d8d8;--focus:#0066cc;--control-radius:8px;--card-radius:12px}
+    :host{--ink:#1b1d22;--muted:#59606e;--ground:#fff;--surface:#f2f5fa;--line:#e2e7f0;--switch-off:#cbd2df;--accent:#325fc2;--accent-hover:#2850aa;--accent-soft:#eaf0fc;--focus:#325fc2;--control-radius:10px;--card-radius:16px;accent-color:var(--accent)}
     *{box-sizing:border-box}
     button,input,textarea{font:inherit}
-    button{display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;min-height:32px;border:1px solid var(--line);border-radius:var(--control-radius);padding:4px 8px;background:var(--ground);color:var(--ink);white-space:nowrap}
-    button svg{flex:none}button:hover{background:var(--surface)}:is(button,textarea,input):focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+    button{display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;min-height:34px;border:1px solid var(--line);border-radius:var(--control-radius);padding:4px 10px;background:var(--ground);color:var(--ink);white-space:nowrap;transition:background-color 140ms ease,border-color 140ms ease}
+    button svg{flex:none}button:hover:not(:disabled){background:var(--surface)}:is(button,textarea,input):focus-visible{outline:2px solid var(--focus);outline-offset:1px}
     button:disabled{cursor:wait;opacity:.5}
-    button[aria-pressed=true],.primary,nav[data-mode=pick] .select{background:var(--ink);color:var(--ground);border-color:var(--ink)}
-    .primary:hover,nav[data-mode=pick] .select:hover{opacity:.88;background:var(--ink)}
-    nav{display:flex;gap:2px;align-items:center;width:min(360px,calc(100vw - 16px));padding:8px;flex:none}
+    button[aria-pressed=true],.primary,nav[data-mode=pick] .select{background:var(--accent);color:#fff;border-color:var(--accent);border-radius:999px;padding-inline:13px}
+    .primary:hover:not(:disabled),nav[data-mode=pick] .select:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+    nav{display:flex;gap:4px;align-items:center;width:min(364px,calc(100vw - 20px));padding:9px 10px;flex:none}
     nav strong{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px;font-size:14px;font-weight:600}
-    nav .minor{width:32px;border-color:transparent;padding:0}nav [aria-expanded=false] svg{transform:rotate(180deg)}
-    section{width:min(360px,calc(100vw - 16px));min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 12px 12px;border-top:1px solid var(--line);scrollbar-width:thin}
-    h2{font-size:16px;font-weight:600;margin:0 0 6px}
-    code{display:block;background:var(--surface);color:var(--muted);border-radius:var(--control-radius);padding:4px 8px;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;max-height:44px;overflow:auto}
-    textarea{display:block;width:100%;min-height:72px;max-height:30vh;resize:vertical;margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--ground);color:var(--ink);line-height:1.5;caret-color:var(--ink)}
-    textarea::placeholder{color:var(--muted)}::selection{background:var(--line);color:var(--ink)}
-    footer{display:flex;gap:4px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
-    label{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--muted);margin-right:auto}input{accent-color:var(--ink);margin:0}
-    output{display:block;flex:none;width:min(360px,calc(100vw - 16px));max-height:18vh;overflow:auto;overflow-wrap:anywhere;font-size:12px}
-    output:not(:empty){padding:6px 12px;border-top:1px solid var(--line);color:var(--muted)}
+    nav .minor{width:32px;min-height:32px;border-radius:999px;border-color:transparent;padding:0}nav [aria-expanded=false] svg{transform:rotate(180deg)}
+    section{width:min(364px,calc(100vw - 20px));min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 14px 14px;border-top:1px solid var(--line);scrollbar-color:var(--muted) transparent}
+    h2{font-size:15px;font-weight:600;margin:0 0 6px}
+    code{display:block;background:var(--surface);color:var(--muted);border-radius:var(--control-radius);padding:6px 10px;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;max-height:48px;overflow:auto}
+    textarea{display:block;width:100%;min-height:74px;max-height:30vh;resize:vertical;margin:8px 0;padding:9px 10px;border:1px solid var(--line);border-radius:12px;background:var(--ground);color:var(--ink);line-height:1.5;caret-color:var(--ink)}
+    textarea::placeholder{color:var(--muted)}::selection{background:var(--accent-soft);color:var(--ink)}
+    footer{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+    label{display:flex;gap:7px;align-items:center;font-size:12.5px;color:var(--muted);margin-right:auto;cursor:pointer}
+    input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:34px;height:20px;margin:0;padding:0;border:0;border-radius:999px;background:var(--switch-off);cursor:pointer;transition:background-color 180ms ease}
+    input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.22);transition:transform 180ms cubic-bezier(.2,.8,.2,1)}
+    input[type=checkbox]:checked{background:var(--accent)}input[type=checkbox]:checked::before{transform:translateX(14px)}
+    output{display:block;flex:none;width:min(364px,calc(100vw - 20px));max-height:18vh;overflow:auto;overflow-wrap:anywhere;font-size:12px}
+    output:not(:empty){padding:7px 14px;border-top:1px solid var(--line);color:var(--muted)}
     small{display:block;font-size:12px;color:var(--muted);margin-top:6px}
-    .restore{min-height:36px;padding:4px 12px;border:0}
+    .restore{min-height:36px;padding:4px 14px;border:0;border-radius:999px}
     .draft-list:not(:empty){margin-top:4px}.draft-row{display:flex;align-items:center;gap:4px;border-top:1px solid var(--line)}
     .draft-row button{border-color:transparent}.draft-row .draft-edit{display:block;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .draft-row .draft-edit[aria-pressed=true]{color:var(--ink);background:var(--surface);border-color:var(--line)}
     .draft-entry{min-width:0;flex:1;padding:2px 0 6px}.draft-entry small{margin:0;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     [hidden]{display:none!important}
-    @media(prefers-color-scheme:dark){:host{--ink:#eee;--muted:#aaa;--ground:#202020;--surface:#2d2d2d;--line:#474747;--focus:#82b5ff}}
+    @media(prefers-reduced-motion:reduce){button,input[type=checkbox],input[type=checkbox]::before{transition:none}}
+    @media(prefers-color-scheme:dark){:host{--ink:#eef0f5;--muted:#a4acb9;--ground:#1c1f26;--surface:#252933;--line:#323745;--switch-off:#3f4757;--accent:#6f98ee;--accent-hover:#84a8f2;--accent-soft:#1e2a42;--focus:#7ca4f8}button[aria-pressed=true],.primary,nav[data-mode=pick] .select{color:#0d1321}}
   `;
   try {
     const sheet = new CSSStyleSheet(); sheet.replaceSync(style.textContent); root.adoptedStyleSheets = [sheet];
@@ -67,7 +71,7 @@ export function installAnnotator({ binding, title = "DSH DoYourWeb", active = fa
   const comment = document.createElement("textarea"); comment.placeholder = "填写这个元素需要修改的地方"; comment.maxLength = 4000; comment.setAttribute("aria-label", "批注内容");
   comment.value = window.__dshAnnotationDraft?.comment || "";
   const footer = document.createElement("footer");
-  const label = document.createElement("label"); const screenshot = document.createElement("input"); screenshot.type = "checkbox";
+  const label = document.createElement("label"); const screenshot = document.createElement("input"); screenshot.type = "checkbox"; screenshot.setAttribute("role", "switch");
   screenshot.checked = !!window.__dshAnnotationDraft?.screenshot;
   label.append(screenshot, "附局部截图");
   const save = document.createElement("button"); save.textContent = "加入聊天草稿"; save.className = "primary"; save.title = "将当前批注加入聊天草稿";

@@ -12,6 +12,7 @@ import { canControl, parseRef, tabRef } from "./protocol.js";
 import { managementPage } from "./manage.js";
 import { Diagnostics } from "./diagnostics.js";
 import { LocalApproval, approvalScript } from "./auth.js";
+import { brandSvg } from "./brand.js";
 import { bridgeProtocolRevision, sessionWebUrl } from "../extension/protocol.js";
 
 export { extensionId } from "./pairing.js";
@@ -155,11 +156,21 @@ export class BrowserBridge extends EventEmitter {
     if (pathname === "/manage/api" && request.method === "POST") return this.handleManagement(request, response);
     if (request.method === "POST" && pathname === "/setup/pair") return this.handlePairPost(request, response);
     if (request.method !== "GET") { response.writeHead(405).end(); return; }
+    if (pathname === "/favicon.svg") {
+      response.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+      response.end(brandSvg(64));
+      return;
+    }
     if (pathname === "/manage") {
       const { html, nonce } = managementPage();
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'` });
+        "Content-Security-Policy": `default-src 'none'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'` });
       response.end(html); return;
+    }
+    if (pathname === "/setup/status") {
+      response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ connected: this.profiles.size > 0, profiles: this.profiles.size, pending: this.pairings.list() }));
+      return;
     }
     if (pathname !== "/setup") { response.writeHead(404).end(); return; }
     // The CSP nonce is minted per response: the only script the page may run is the
@@ -168,7 +179,7 @@ export class BrowserBridge extends EventEmitter {
     const nonce = randomBytes(16).toString("base64");
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
-      "Content-Security-Policy": `default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'` });
+      "Content-Security-Policy": `default-src 'none'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'` });
     response.end(this.setupPage(nonce));
   }
 
@@ -218,16 +229,66 @@ export class BrowserBridge extends EventEmitter {
     const copy = (label, value) => `<button type="button" class="copy" data-copy="${escapeHtml(value)}">${label}</button>`;
     const connected = this.profiles.size > 0;
     const install = `<div class="step"><span class="number">1</span><div><h2>添加浏览器扩展</h2><p>打开扩展管理页，启用开发者模式，选择「加载解压的扩展」。</p><div class="actions">${copy("复制 Edge 管理页地址", "edge://extensions")}${copy("复制 Chrome 管理页地址", "chrome://extensions")}</div><div class="path"><code>${escapeHtml(this.extensionPath)}</code>${copy("复制扩展目录路径", this.extensionPath)}</div><p class="hint">将目录路径粘贴到文件选择框；macOS 可按 ⇧⌘G。已安装可直接进行下一步。</p></div></div>`;
-    const body = `<main><header><div class="mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a16 16 0 0 1 0 18 16 16 0 0 1 0-18"/></svg></div><div><h1>连接你的浏览器</h1><p class="product">DSH DoYourWeb · 本机连接</p></div><span role="status" class="badge ${connected ? "online" : ""}">${connected ? "已连接" : pending.length ? "待确认" : "等待连接"}</span></header>
-      <p class="intro">让聊天接着你的网页工作。保留登录状态，在对话中用 @ 选择页面。</p>
-      ${connected ? `<section class="success"><h2>连接已就绪</h2><p>回到 DSH，在输入框键入 <kbd>@</kbd>，选择需要使用的标签页。</p><p class="hint">已连接 ${this.profiles.size} 个浏览器配置。需要标注页面时，打开扩展并点击「批注当前页面」。</p></section><details><summary>连接另一个浏览器</summary>${install}</details>` : `<section class="card">${pending.length ? `<details><summary>扩展已发来请求 · 查看安装步骤</summary>${install}</details>` : install}</section>`}
-      ${!connected || requests ? `<section class="card step"><span class="number">2</span><div><h2>核对验证码，确认连接</h2><p>与扩展弹窗中的 6 位验证码一致后，点击允许。每个验证码只属于一个请求。</p>${requests ? `<ul class="requests">${requests}</ul>` : `<div class="waiting"><span class="dot"></span>等待扩展发来请求…</div><p class="hint">安装后会自动出现，无需手动输入验证码。</p>`}</div></section>` : ""}
-      <details class="help"><summary>连接帮助与本地 HTML</summary><p>浏览器限制网页直接打开扩展管理页，请复制地址后粘贴到地址栏。</p><p>如果扩展显示 OFF，请打开扩展弹窗，检查连接开关，并在「连接设置」将端口设为 <code>${this.port}</code>。</p><p>本地 HTML：在扩展详情中开启「允许访问文件网址」，再用 @ 选择已打开的文件标签页。</p><p>扩展只连接本机，不读取 Cookie；只有在对话中引用的页面才允许操作。</p></details>
+    const body = `<main><header><div class="mark" aria-hidden="true">${brandSvg(38)}</div><div><h1>连接你的浏览器</h1><p class="product">DSH DoYourWeb · 本机连接</p></div><span id="status-badge" role="status" class="badge ${connected ? "online" : pending.length ? "pending" : ""}">${connected ? "已连接" : pending.length ? "待确认" : "等待连接"}</span></header>
+      <p class="intro">直接沿用你已打开、已登录的网页，在对话里用 <kbd>@</kbd> 选中页面，或在浏览器面板开启免 <kbd>@</kbd> 开关即可继续处理。</p>
+      <section id="connected-card" class="success" ${connected ? "" : "hidden"}><h2>连接已就绪</h2><p>回到 DSH，直接在「浏览器」面板开启“无需 @ 使用浏览器”，或用 <kbd>@</kbd> 选中标签页即可开始。</p><p id="connected-count" class="hint">已连接 ${this.profiles.size} 个浏览器配置。需要圈选页面修改意见时，打开扩展弹窗并点击「批注当前页面」。</p></section>
+      <section id="install-card" class="card">${connected ? `<details><summary>连接另一个浏览器</summary>${install}</details>` : pending.length ? `<details><summary>扩展已发来请求 · 查看安装步骤</summary>${install}</details>` : install}</section>
+      <section id="pair-card" class="card step" ${connected && !requests ? "hidden" : ""}><span class="number">2</span><div><h2>自动获取验证码，确认连接</h2><p>在浏览器加载扩展后，本页会自动收到 6 位验证码——无需重新打开页面。核对与扩展弹窗一致后点击“允许”。</p><ul id="pair-list" class="requests" ${requests ? "" : "hidden"}>${requests}</ul><div id="pair-wait" class="waiting" ${requests ? "hidden" : ""}><span class="dot" aria-hidden="true"></span>正在自动监听扩展配对请求…</div><p id="pair-hint" class="hint" ${requests ? "hidden" : ""}>加载或刷新扩展后通常 1–2 秒内自动显示，无需手动输入验证码。</p></div></section>
+      <details class="help"><summary>连接帮助与本地 HTML</summary><p>浏览器不允许网页直接跳转到扩展管理页，复制地址后粘贴到地址栏即可打开。</p><p>如果扩展显示 OFF，打开扩展弹窗确认“连接 DSH”开关已打开，并在「连接设置」将端口设为 <code>${this.port}</code>。</p><p>需要引用本地 HTML 时，在扩展详情中开启「允许访问文件网址」，再用 <kbd>@</kbd> 选择已打开的文件标签页。</p><p>扩展只连接本机，不读取 Cookie；只有在对话中明确引用或授权的页面才会被操作。</p></details>
       <p id="approval-status" role="status">批准连接前，请在 DSH 输入 /browser，再点击侧边栏的“连接设置”打开本页。</p>
-      <footer><span>DSH DoYourWeb · 本机连接</span><a href="/setup">刷新状态</a></footer></main>`;
+      <footer><span>DSH DoYourWeb · 本机连接</span><a href="/setup">手动刷新</a></footer></main>`;
     const script = `
       ${approvalScript("setup")}
-      approvalReady.then(key=>{for(const form of document.querySelectorAll('form')){form.elements.key.value=key;for(const button of form.querySelectorAll('button'))button.disabled=false}document.querySelector('#approval-status').textContent='DSH 已打开本次确认窗口，请核对扩展验证码'}).catch(error=>document.querySelector('#approval-status').textContent=error.message);
+      let approvalKey='';let lastSignature='';
+      const badge=document.querySelector('#status-badge');
+      const connectedCard=document.querySelector('#connected-card');
+      const connectedCount=document.querySelector('#connected-count');
+      const pairCard=document.querySelector('#pair-card');
+      const pairList=document.querySelector('#pair-list');
+      const pairWait=document.querySelector('#pair-wait');
+      const pairHint=document.querySelector('#pair-hint');
+      const approvalStatus=document.querySelector('#approval-status');
+      function bindForms(){
+        for(const form of document.querySelectorAll('form')){
+          if(approvalKey){form.elements.key.value=approvalKey;for(const button of form.querySelectorAll('button'))button.disabled=false;}
+        }
+      }
+      function renderStatus(state){
+        const sig=JSON.stringify([state.connected,state.profiles,state.pending.map(p=>[p.id,p.code])]);
+        if(sig===lastSignature)return;
+        lastSignature=sig;
+        badge.className='badge '+(state.connected?'online':state.pending.length?'pending':'');
+        badge.textContent=state.connected?'已连接':state.pending.length?'待确认':'等待连接';
+        connectedCard.hidden=!state.connected;
+        if(state.connected)connectedCount.textContent='已连接 '+state.profiles+' 个浏览器配置。需要圈选页面修改意见时，打开扩展弹窗并点击「批注当前页面」。';
+        pairCard.hidden=state.connected&&!state.pending.length;
+        pairList.hidden=!state.pending.length;
+        pairWait.hidden=state.pending.length>0;
+        pairHint.hidden=state.pending.length>0;
+        pairList.replaceChildren();
+        for(const entry of state.pending){
+          const li=document.createElement('li');
+          const strong=document.createElement('strong');strong.textContent='验证码 '+entry.code;
+          const form=document.createElement('form');form.method='post';form.action='/setup/pair';
+          const k=document.createElement('input');k.type='hidden';k.name='key';k.value=approvalKey;
+          const idInput=document.createElement('input');idInput.type='hidden';idInput.name='id';idInput.value=entry.id;
+          const allow=document.createElement('button');allow.name='action';allow.value='allow';allow.textContent='允许';allow.disabled=!approvalKey;
+          const deny=document.createElement('button');deny.name='action';deny.value='deny';deny.textContent='拒绝';deny.disabled=!approvalKey;
+          form.append(k,idInput,allow,deny);li.append(strong,form);pairList.append(li);
+        }
+        bindForms();
+      }
+      let polling=false;
+      async function pollStatus(force=false){
+        if((polling&&!force)||document.hidden)return;
+        polling=true;
+        try{const res=await fetch('/setup/status',{cache:'no-store'});if(res.ok)renderStatus(await res.json());}catch{}
+        finally{polling=false;}
+      }
+      approvalReady.then(key=>{approvalKey=key;bindForms();approvalStatus.textContent='DSH 已打开本次确认窗口；加载扩展后验证码会自动出现。';void pollStatus(true);}).catch(error=>{approvalStatus.textContent=error.message;bindForms();});
+      setInterval(()=>void pollStatus(),1000);
+      window.addEventListener('focus',()=>void pollStatus(true));
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollStatus(true);});
       for (const button of document.querySelectorAll(".copy")) button.addEventListener("click", async () => {
         const value = button.dataset.copy;
         try { await navigator.clipboard.writeText(value); } catch {
@@ -238,14 +299,14 @@ export class BrowserBridge extends EventEmitter {
           document.execCommand("copy");
           field.remove();
         }
-        const label = button.textContent;
+        button.dataset.label ||= button.textContent;
+        clearTimeout(Number(button.dataset.timer || 0));
         button.textContent = "\\u5df2\\u590d\\u5236";
-        setTimeout(() => { button.textContent = label; }, 1500);
+        button.dataset.copied = "true";
+        button.dataset.timer = String(setTimeout(() => { button.textContent = button.dataset.label; delete button.dataset.copied; }, 1500));
       });`;
-    // Poll only while nothing is pending: a reload would fight the approve buttons.
-    const refresh = pending.length || connected ? "" : `<meta http-equiv="refresh" content="3">`;
-    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh}<title>DSH DoYourWeb</title><style>
-      :root{color-scheme:light dark;--ink:#242424;--muted:#666;--ground:#fafafa;--surface:#fff;--soft:#f3f3f3;--line:#e2e2e2;--control:#ccc;--focus:#0066cc;--positive:#287447}*{box-sizing:border-box}body{margin:0;padding:48px 24px;font:14px/1.7 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--ground)}main{max-width:760px;margin:auto}header{display:flex;align-items:center;gap:14px}.mark{display:grid;place-items:center;flex:none;color:var(--ink)}.product{color:var(--muted);font-size:12px;margin:4px 0 0}h1{font-size:26px;line-height:1.3;letter-spacing:-.5px;margin:0;font-weight:600}h2{font-size:16px;margin:0 0 6px;font-weight:600}p{margin:6px 0 12px}.intro{margin:24px 0;color:var(--muted);max-width:65ch}.badge{margin-left:auto;white-space:nowrap;border:1px solid var(--line);padding:3px 10px;border-radius:20px;font-size:12px;color:var(--muted)}.online{color:var(--positive)}.card,.success{padding:24px;margin:16px 0;background:var(--surface);border:1px solid var(--line);border-radius:12px}.success h2{color:var(--positive)}.step{display:flex;gap:16px}.step>div{min-width:0;flex:1}.number{flex-shrink:0;width:26px;height:26px;background:var(--soft);color:var(--muted);border-radius:6px;text-align:center;font-weight:500;font-variant-numeric:tabular-nums}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.path{display:flex;align-items:center;gap:12px;padding:12px;background:var(--soft);border-radius:6px}.path code{flex:1;min-width:0;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace}button{border:1px solid var(--control);background:var(--surface);color:var(--ink);padding:8px 12px;min-height:36px;border-radius:6px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}button:hover{background:var(--soft)}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.hint{color:var(--muted);font-size:12px;margin-top:10px}ul{padding:0;list-style:none}.requests li{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px;background:var(--soft);border-radius:6px;margin:16px 0 0}.requests strong{font:500 20px ui-monospace,monospace;letter-spacing:1px;font-variant-numeric:tabular-nums}form{display:flex;gap:8px}button[value=allow]{background:var(--ink);color:var(--surface);border-color:var(--ink);padding-inline:20px}.waiting{display:flex;align-items:center;gap:8px;padding:12px;background:var(--soft);border-radius:6px;color:var(--muted)}.dot{width:6px;height:6px;background:var(--muted);border-radius:50%}details{color:var(--muted)}details .step{margin-top:18px}summary{cursor:pointer;min-height:24px}.help{padding:14px 0}.help p{font-size:13px;margin:12px 0}footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:22px;padding-top:16px;font-size:12px;color:var(--muted)}a{color:var(--ink);text-underline-offset:3px}kbd{border:1px solid var(--control);border-radius:4px;padding:1px 6px;background:var(--surface)}::selection{background:var(--line);color:var(--ink)}@media(prefers-color-scheme:dark){:root{--ink:#eee;--muted:#aaa;--ground:#191919;--surface:#222;--soft:#2d2d2d;--line:#383838;--control:#505050;--focus:#82b5ff;--positive:#83c69a}}@media(max-width:520px){body{padding:28px 16px}h1{font-size:22px}.mark{display:none}.card,.success{padding:18px}.path{flex-direction:column;align-items:stretch}.step{gap:10px}.badge{font-size:12px}footer{gap:12px}.requests li{padding:12px}.requests strong{font-size:18px}}
+    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>DSH DoYourWeb · 连接浏览器</title><style>
+      :root{color-scheme:light dark;--ink:#1b1d22;--muted:#59606e;--ground:#f5f7fb;--surface:#fff;--soft:#eef2f8;--line:#e0e5ef;--control:#c5ccd9;--accent:#325fc2;--accent-soft:#eaf0fc;--focus:#325fc2;--positive:#1f7a4c;--positive-soft:#e6f6ed;--warning:#9a5b13;--warning-soft:#fdf3e4;--thumb:#8e96a6;--track:transparent;scrollbar-color:var(--thumb) var(--track);accent-color:var(--accent)}*{box-sizing:border-box}body{margin:0;padding:44px 24px;font:14px/1.68 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--ground)}main{max-width:740px;margin:auto}header{display:flex;align-items:center;gap:14px}.mark{display:grid;place-items:center;flex:none;border-radius:11px;overflow:hidden;box-shadow:0 3px 10px rgb(8 9 13 / .14)}.product{color:var(--muted);font-size:12px;margin:2px 0 0}h1{font-size:24px;line-height:1.25;letter-spacing:-.02em;margin:0;font-weight:650}h2{font-size:16px;margin:0 0 6px;font-weight:600}p{margin:6px 0 12px}.intro{margin:20px 0 22px;color:var(--muted);max-width:65ch}.badge{margin-left:auto;white-space:nowrap;border:1px solid var(--line);background:var(--surface);padding:5px 12px;border-radius:999px;font-size:12px;font-weight:500;color:var(--muted)}.online{color:var(--positive);background:var(--positive-soft);border-color:transparent}.pending{color:var(--warning);background:var(--warning-soft);border-color:transparent}.card,.success{padding:22px 24px;margin:16px 0;background:var(--surface);border:1px solid var(--line);border-radius:16px}.success h2{color:var(--positive)}.step{display:flex;gap:16px}.step>div{min-width:0;flex:1}.number{flex-shrink:0;width:30px;height:30px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);border-radius:999px;font-weight:650;font-size:13px;font-variant-numeric:tabular-nums}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}.path{display:flex;align-items:center;gap:12px;padding:11px 14px;background:var(--soft);border:1px solid var(--line);border-radius:12px}.path code{flex:1;min-width:0;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace}button{border:1px solid var(--control);background:var(--surface);color:var(--ink);padding:8px 14px;min-height:36px;border-radius:10px;font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .15s ease,border-color .15s ease,opacity .15s ease}button:hover:not(:disabled){background:var(--soft)}button:disabled{opacity:.48;cursor:default}button[data-copied=true]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.hint{color:var(--muted);font-size:12px;margin-top:10px}ul{padding:0;list-style:none}.requests li{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 18px;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:14px;margin:14px 0 0}.requests strong{font:650 20px ui-monospace,monospace;letter-spacing:.08em;font-variant-numeric:tabular-nums}form{display:flex;gap:8px}button[value=allow]{background:var(--accent);color:#fff;border-color:var(--accent);border-radius:999px;padding-inline:22px}button[value=allow]:hover:not(:disabled){background:#2850aa;border-color:#2850aa}button[value=deny]{border-radius:999px;padding-inline:16px}.waiting{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--soft);border-radius:12px;color:var(--muted)}.dot{width:8px;height:8px;background:var(--accent);border-radius:50%;flex:none}[hidden]{display:none!important}@media(prefers-reduced-motion:no-preference){.dot{animation:pulse 1.8s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}details::details-content{transition:block-size .22s ease,content-visibility .22s ease allow-discrete,display .22s ease allow-discrete}}details{color:var(--muted)}details::details-content{interpolate-size:allow-keywords;overflow:clip;contain:layout}details:not([open])::details-content{block-size:0}details .step{margin-top:16px}summary{cursor:pointer;min-height:28px;color:var(--ink);font-weight:500}.help{padding:12px 0}.help p{font-size:13px;margin:10px 0}#approval-status{font-size:12.5px;color:var(--muted);margin-top:16px}footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:20px;padding-top:16px;font-size:12px;color:var(--muted)}a{color:var(--accent);text-underline-offset:3px}kbd{border:1px solid var(--control);border-radius:6px;padding:1px 6px;background:var(--surface);font-size:12px;color:var(--ink)}::selection{background:var(--accent-soft);color:var(--ink)}@media(prefers-color-scheme:dark){:root{--ink:#eef0f5;--muted:#a4acb9;--ground:#14161b;--surface:#1c1f26;--soft:#252933;--line:#303542;--control:#495163;--accent:#6f98ee;--accent-soft:#1e2a42;--focus:#7ca4f8;--positive:#68c493;--positive-soft:#172d22;--warning:#e5a855;--warning-soft:#302415;--thumb:#6d7688}button[value=allow]{color:#0d1321}button[value=allow]:hover:not(:disabled){background:#84a8f2;border-color:#84a8f2}}@media(max-width:520px){body{padding:28px 16px}h1{font-size:21px}.card,.success{padding:18px}.path{flex-direction:column;align-items:stretch}.step{gap:10px}footer{gap:12px}.requests li{padding:14px}.requests strong{font-size:18px}}@media(prefers-reduced-motion:reduce){button{transition:none}}
       </style><body>${body}<script nonce="${nonce}">${script}</script></body></html>`;
   }
 
@@ -254,9 +315,10 @@ export class BrowserBridge extends EventEmitter {
     // approve a pairing. Spoofed browser headers alone grant no authority.
     const sameOrigin = !request.headers["sec-fetch-site"] || request.headers["sec-fetch-site"] === "same-origin";
     if (!sameOrigin) { response.writeHead(403).end(); return; }
-    let body = "";
-    request.on("data", chunk => { body += chunk; if (body.length > 4096) request.destroy(); });
+    let body = "", oversized = false;
+    request.on("data", chunk => { body += chunk; if (Buffer.byteLength(body) > 4096) { oversized = true; response.writeHead(413).end(); request.destroy(); } });
     request.on("end", () => {
+      if (oversized) return;
       const fields = new URLSearchParams(body);
       if (!this.approval.permits(fields.get("key"), "setup")) { response.writeHead(403).end(); return; }
       const id = fields.get("id") ?? "";
@@ -294,9 +356,10 @@ export class BrowserBridge extends EventEmitter {
             if (this.profiles.has(id) && this.profiles.get(id).sourceId !== info.profile) {
               throw new Error("Browser session identity collision");
             }
-            for (const old of this.profiles.values()) {
+            for (const old of [...this.profiles.values()]) {
               if (old.sourceId === info.profile) {
                 this.profiles.delete(old.id);
+                if (old.id !== id) this.emit("inventoryChanged", old.id);
                 old.ws.close(1000, "Reconnected");
               }
             }

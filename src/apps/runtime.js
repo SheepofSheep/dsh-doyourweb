@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import Ajv from "ajv";
+import Ajv2020 from "ajv/dist/2020.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -115,7 +116,9 @@ export class McpConnection {
     const definition = this.tools.get(name); if (!definition) throw new Error("Tool is not in the connected MCP catalog");
     let validate = this.validators.get(name);
     if (!validate) {
-      validate = new Ajv({ strict: false, validateFormats: false, ownProperties: true }).compile(definition.inputSchema);
+      const schema = definition.inputSchema ?? { type: "object" };
+      const Validator = schema?.$schema?.includes("2020-12") ? Ajv2020 : Ajv;
+      validate = new Validator({ strict: false, validateFormats: false, ownProperties: true }).compile(schema);
       if (validate.$async) throw new Error("MCP tool declares an async input schema, which is not supported");
       this.validators.set(name, validate);
     }

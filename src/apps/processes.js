@@ -13,21 +13,17 @@ export class AppUnavailable extends Error {
   constructor(message = "Application exited or its window changed; use a background MCP/CLI or read app_desktop to open the selected application automatically") { super(message); this.code = "APP_WINDOW_UNAVAILABLE"; }
 }
 
-let installedCache, installedAt = 0;
-export async function installedApplications(signal) {
-  if (installedCache && Date.now() - installedAt < 60000) return installedCache;
-  const script = String.raw`$ErrorActionPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new();$shell=New-Object -ComObject WScript.Shell
-$roots=@([Environment]::GetFolderPath('StartMenu'),[Environment]::GetFolderPath('CommonStartMenu'))
-@(foreach($root in $roots){Get-ChildItem -LiteralPath $root -Filter *.lnk -Recurse | ForEach-Object {
-  $link=$shell.CreateShortcut($_.FullName);$exe=[Environment]::ExpandEnvironmentVariables($link.TargetPath)
-  if($exe -match '\.exe$' -and (Test-Path -LiteralPath $exe) -and $_.BaseName -notmatch '(?i)uninstall|卸载'){
-    [pscustomobject]@{name=[IO.Path]::GetFileNameWithoutExtension($exe);title=$_.BaseName;path=$exe;installed=$true}
-  }
-}}) | ConvertTo-Json -Compress`;
-  const { stdout } = await runFile("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024, signal });
-  const rows = stdout.trim() ? JSON.parse(stdout.replace(/^\uFEFF/, "")) : [];
-  installedCache = [...new Map([rows].flat().map(row => [row.path.toLowerCase(), row])).values()]; installedAt = Date.now();
-  return installedCache;
+function awaitWithSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
 }
 
 export async function launchApplication(app, signal) {
@@ -75,20 +71,26 @@ export class AppInventory {
   async list(query = "", signal, refresh = false) {
     signal?.throwIfAborted();
     if (refresh || Date.now() - this.updated > 2500) {
-      if (!this.pending) this.pending = (async () => {
-        const rows = await this.inventory({ signal }); const next = new Map();
-        for (const row of rows.slice(0, 500)) {
-          const identity = createHash("sha256").update(`${row.pid}:${row.windowId}:${row.started}:${row.path || row.name}`).digest("hex").slice(0, 24);
-          const ref = `dsh-app://${this.runtime}/${identity}`;
-          next.set(ref, { ...row, ref });
-        }
-        // Keep an explicitly selected identity usable by background connectors after its window closes.
-        for (const [ref, row] of next) this.known.set(ref, row);
-        for (const [ref, row] of this.apps) if (!next.has(ref) && [...next.values()].some(item => item.pid === row.pid && item.windowId === row.windowId && item.started === row.started)) next.set(ref, row);
-        while (this.known.size > 500) this.known.delete(this.known.keys().next().value);
-        this.apps = next; this.updated = Date.now();
-      })().finally(() => { this.pending = undefined; });
-      await this.pending;
+      if (!this.pending) {
+        // Shared enumeration must not bind to the first caller's AbortSignal;
+        // cancelling one menu query would otherwise abort overlapping callers
+        // and tear down the resident Windows PowerShell worker.
+        this.pending = (async () => {
+          const rows = await this.inventory({}); const next = new Map();
+          for (const row of rows.slice(0, 500)) {
+            const identity = createHash("sha256").update(`${row.pid}:${row.windowId}:${row.started}:${row.path || row.name}`).digest("hex").slice(0, 24);
+            const ref = `dsh-app://${this.runtime}/${identity}`;
+            next.set(ref, { ...row, ref });
+          }
+          // Keep an explicitly selected identity usable by background connectors after its window closes.
+          for (const [ref, row] of next) this.known.set(ref, row);
+          for (const [ref, row] of this.apps) if (!next.has(ref) && [...next.values()].some(item => item.pid === row.pid && item.windowId === row.windowId && item.started === row.started)) next.set(ref, row);
+          while (this.known.size > 500) this.known.delete(this.known.keys().next().value);
+          this.apps = next; this.updated = Date.now();
+        })().finally(() => { this.pending = undefined; });
+        this.pending.catch(() => {});
+      }
+      await awaitWithSignal(this.pending, signal);
     }
     signal?.throwIfAborted();
     const needle = query.trim().toLowerCase().replace(/\.exe$/, "");

@@ -896,3 +896,36 @@ test("@ exposes applications but no longer exposes a stored annotation library",
   assert.ok(sources.find(s => s.name === "browser-tabs"));
   assert.equal(sources.some(s => s.name === "page-annotations"), false);
 });
+
+test("MCP connection validates JSON Schema Draft 2020-12 input schemas", () => {
+  const connection = new McpConnection({ command: process.execPath });
+  connection.tools.set("modern", {
+    name: "modern",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: { count: { type: "integer", minimum: 1 } },
+      required: ["count"],
+      additionalProperties: false,
+    },
+  });
+  assert.doesNotThrow(() => connection.validate("modern", { count: 2 }));
+  assert.throws(() => connection.validate("modern", { count: 0 }), /Invalid MCP arguments/);
+});
+
+test("shared AppInventory enumeration survives cancellation of the first caller", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const inventory = new AppInventory({
+    inventory: async () => { await gate; return [{ pid: 42, windowId: "100", started: "1", name: "Demo", title: "Window", path: "C:\\Demo.exe" }]; },
+  });
+  const first = new AbortController(), second = new AbortController();
+  const p1 = inventory.list("", first.signal);
+  const p2 = inventory.list("", second.signal);
+  first.abort(new Error("cancelled keystroke"));
+  await assert.rejects(p1, /cancelled keystroke/);
+  release();
+  const rows = await p2;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, "Demo");
+});
