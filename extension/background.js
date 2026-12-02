@@ -317,8 +317,12 @@ async function connect() {
     if (socket !== connection) return;
     await disconnect();
     if (!stopped && !socket) {
-      retryTimer = setTimeout(() => void connect().catch(console.warn), retry);
-      retry = Math.min(30000, retry * 2);
+      // While unpaired, retry quickly so loading the extension before or after
+      // opening /setup surfaces a fresh pairing code automatically within seconds.
+      const cap = token ? 30000 : 2500;
+      const delayMs = Math.min(cap, retry);
+      retryTimer = setTimeout(() => void connect().catch(console.warn), delayMs);
+      retry = Math.min(cap, retry * 2);
     }
   };
 }
@@ -345,18 +349,13 @@ chrome.windows.onCreated.addListener(scheduleInventory);
 chrome.windows.onRemoved.addListener(scheduleInventory);
 const reconnect = () => { void connect().catch(console.warn); };
 chrome.runtime.onStartup.addListener(reconnect);
-chrome.runtime.onInstalled.addListener(reconnect);
+chrome.runtime.onInstalled.addListener(() => { retry = 1000; reconnect(); });
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === "reconnect") reconnect(); });
 chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   if (_sender.id !== chrome.runtime.id || (_sender.url && _sender.url !== chrome.runtime.getURL("popup.html"))) return;
-  if (!["status", "toggle", "unpair", "port", "annotate", "manage", "stop-operation"].includes(message.type)) return;
+  if (!["status", "toggle", "unpair", "port", "annotate", "stop-operation"].includes(message.type)) return;
   void (async () => {
     await ready;
-    if (message.type === "manage") {
-      await chrome.tabs.create({ url: `http://127.0.0.1:${port}/manage` });
-      respond({ ok: true });
-      return;
-    }
     const connected = !!token && socket?.readyState === WebSocket.OPEN && !pairing;
     if (message.type === "annotate" || message.type === "stop-operation") {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

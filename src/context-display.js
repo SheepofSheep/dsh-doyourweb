@@ -26,10 +26,16 @@ export function contextDisplay(text) {
 }
 
 export function insertDraftReference(conversation, sessionId, reference) {
-  const shell = conversation.input.shell(sessionId);
+  const shell = conversation?.input?.shell?.(sessionId);
+  if (!shell?.state?.getSnapshot) return false;
   const state = shell.state.getSnapshot();
-  const end = shell.projection.detectText.length;
-  if (!shell.insertReference(reference, { start: end, end, draftRev: state.draftRev })) return false;
-  shell.actions.persistDraft();
+  if (["submitting", "adjudicating"].includes(state.phase)) return false;
+  const end = shell.projection?.detectText?.length ?? 0;
+  const span = { start: end, end, draftRev: state.draftRev };
+  const inserted = shell.insertReference
+    ? shell.insertReference(reference, span)
+    : shell.actions?.insertText?.(`${end ? "\n" : ""}${reference.clipboardText || reference.ref}`, span);
+  if (!inserted) return false;
+  shell.actions?.persistDraft?.();
   return true;
 }

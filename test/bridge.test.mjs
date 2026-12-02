@@ -228,3 +228,26 @@ test("a decoration failure never breaks reading the tab", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("reconnecting profile with a new browserSession emits inventoryChanged for the evicted session", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dsh-evict-"));
+  const bridge = new BrowserBridge({ home: root, port: 0 });
+  const changed = [];
+  bridge.on("inventoryChanged", id => changed.push(id));
+  try {
+    await bridge.start();
+    const first = await inventory(bridge, "session-old");
+    const second = await inventory(bridge, "session-new");
+    assert.ok(changed.includes("session-old"), "evicted session id must notify listeners");
+    assert.ok(changed.includes("session-new"));
+    const status = await (await fetch(`http://127.0.0.1:${bridge.port}/setup/status`)).json();
+    assert.equal(status.connected, true);
+    assert.equal(status.profiles, 1);
+    assert.ok(Array.isArray(status.pending));
+    first.socket.close();
+    second.socket.close();
+  } finally {
+    await bridge.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

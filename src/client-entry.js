@@ -1,8 +1,7 @@
 import { createElement, useEffect } from "react";
-import { IconGlobeOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { apply as registerSources } from "./client.js";
 import { appendAnnotationDraft } from "./annotation-drafts.js";
-import { ObjectIcon, registerBrowserPanel } from "./browser-panel.js";
+import { DoYourWebIcon, ObjectIcon, registerBrowserPanel } from "./browser-panel.js";
 
 export { inject } from "./client.js";
 
@@ -25,7 +24,7 @@ function AnnotationSession({ sessionId, publish }) {
 }
 
 export function apply(ctx) {
-  const watchTabs = registerSources(ctx, { browserIcon: IconGlobeOutlineRegular,
+  const watchTabs = registerSources(ctx, { browserIcon: DoYourWebIcon,
     tabIcon: tab => props => createElement(TabIcon, { ...props, favicon: tab.favicon }),
     appIcon: AppIcon, applicationIcon: app => props => createElement(AppIcon, { ...props, icon: app.icon }),
   });

@@ -230,3 +230,19 @@ test("scope and final expectation expose reproducible calls and serialized sizes
   assert.ok(measurements[1].responseChars < measurements[0].responseChars);
   t.diagnostic(JSON.stringify(measurements));
 });
+
+test("missing fill/press/select value fails preflight before executing earlier steps", async () => {
+  let clicks = 0;
+  const page = {
+    evaluate: async () => ({ url: "https://example.com", epoch: 1 }),
+    title: async () => "Form",
+    locator: () => ({ ariaSnapshot: async () => "- button [ref=e1]", click: async () => { clicks++; } }),
+  };
+  const engine = new BrowserEngine({ page: async () => page });
+  const read = await engine.read("tab");
+  await assert.rejects(
+    engine.act("tab", { snapshot: read.snapshot, steps: [{ op: "click", ref: "e1" }, { op: "fill", ref: "e1" }] }),
+    /fill requires a string in step\.value/,
+  );
+  assert.equal(clicks, 0, "preflight must stop the batch before executing earlier clicks");
+});

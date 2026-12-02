@@ -174,10 +174,10 @@ export class Annotations {
     try {
       await Promise.race([(async () => {
         for (const context of entry.contexts.values()) if (context.name === entry.world && context.auxData?.frameId === entry.frameId) {
-          await entry.cdp.send("Runtime.evaluate", { contextId: context.id, expression: "(() => { const ui=window.__dshAnnotationToolbar; if(ui){const draft=ui.draft();ui.close();window.__dshAnnotationDraft=draft} })()" });
+          await entry.cdp.send("Runtime.evaluate", { contextId: context.id, expression: "(() => { const ui=window.__dshAnnotationToolbar; if(ui){const draft=ui.draft();ui.close();window.__dshAnnotationDraft=draft} })()" }).catch(() => {});
         }
-        await entry.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: entry.script });
-        await entry.cdp.send("Runtime.removeBinding", { name: entry.binding });
+        await entry.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: entry.script }).catch(() => {});
+        await entry.cdp.send("Runtime.removeBinding", { name: entry.binding }).catch(() => {});
       })(), new Promise(resolve => { timer = setTimeout(resolve, 750); })]);
     } catch { /* A closed document has no toolbar to remove. */ } finally { clearTimeout(timer); await entry.cdp.detach().catch(() => {}); }
   }

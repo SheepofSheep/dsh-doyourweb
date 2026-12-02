@@ -79,21 +79,23 @@ export async function installConnector(candidate, home, signal, { run = runProce
     return { ...candidate, command: path.join(directory, "node_modules", ".bin", candidate.package.entry + (process.platform === "win32" ? ".cmd" : "")), installed: true };
   }
   if (install?.type === "pypi") {
-    const uv = await findExecutable("uv"); if (!uv) throw new Error("Install uv first, or configure this Python MCP with an existing command");
+    const uv = await find("uv"); if (!uv) throw new Error("Install uv first, or configure this Python MCP with an existing command");
     const bin = path.join(directory, "bin");
-    const result = await runProcess(uv, ["tool", "install", install.package], { env: { UV_TOOL_DIR: path.join(directory, "tools"), UV_TOOL_BIN_DIR: bin, UV_CACHE_DIR: path.join(directory, "cache") }, signal, timeout: 180000 });
+    const result = await run(uv, ["tool", "install", install.package], { env: { UV_TOOL_DIR: path.join(directory, "tools"), UV_TOOL_BIN_DIR: bin, UV_CACHE_DIR: path.join(directory, "cache") }, signal, timeout: 180000 });
     if (result.exitCode !== 0) throw new Error(`Python tool install failed: ${result.stderr}`);
     const files = (await readdir(bin)).filter(name => process.platform !== "win32" || name.endsWith(".exe"));
-    const entry = candidate.package.entry || (files.length === 1 ? files[0] : undefined);
+    const requested = candidate.package.entry;
+    const entry = requested ? (process.platform === "win32" && !requested.toLowerCase().endsWith(".exe") ? `${requested}.exe` : requested)
+      : (files.length === 1 ? files[0] : undefined);
     if (!entry || path.basename(entry) !== entry || !files.includes(entry)) throw new Error("Installed Python package has multiple entry points; choose package.entry in management");
     return { ...candidate, command: path.join(bin, entry), installed: true };
   }
   if (install?.type === "winget") {
     if (process.platform !== "win32" || !/^[A-Za-z0-9._-]+$/.test(install.package)) throw new Error("This installer requires Windows winget");
-    const winget = await findExecutable("winget"); if (!winget) throw new Error("Windows App Installer/winget is not installed");
-    const result = await runProcess(winget, ["install", "--id", install.package, "--exact", "--source", "winget", "--disable-interactivity"], { signal, timeout: 180000 });
+    const winget = await find("winget"); if (!winget) throw new Error("Windows App Installer/winget is not installed");
+    const result = await run(winget, ["install", "--id", install.package, "--exact", "--source", "winget", "--disable-interactivity"], { signal, timeout: 180000 });
     if (result.exitCode !== 0) throw new Error(`winget could not finish. Review any license or OS confirmation in Windows, then retry: ${result.stdout} ${result.stderr}`);
-    const command = await findExecutable(candidate.command); if (!command) throw new Error("Installed, but the command is not yet in the DSH process PATH; restart DSH or set its absolute path");
+    const command = await find(candidate.command); if (!command) throw new Error("Installed, but the command is not yet in the DSH process PATH; restart DSH or set its absolute path");
     return { ...candidate, command, installed: true };
   }
   if (install?.type === "cua-release") {
@@ -114,12 +116,12 @@ export async function installConnector(candidate, home, signal, { run = runProce
       // not reject `..` entries, so every entry is resolved and checked against the
       // destination first — the same guarantee the tar branch below already makes.
       const script = `$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))|ConvertFrom-Json;$root=[IO.Path]::GetFullPath($p.unpack).TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar;$zip=[IO.Compression.ZipFile]::OpenRead($p.archive);try{foreach($entry in $zip.Entries){$target=[IO.Path]::GetFullPath([IO.Path]::Combine($p.unpack,$entry.FullName));if(-not $target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw "Unsafe driver archive path: $($entry.FullName)"}}}finally{$zip.Dispose()};[IO.Compression.ZipFile]::ExtractToDirectory($p.archive,$p.unpack)`;
-      const result = await runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { signal, timeout: 30000 });
+      const result = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { signal, timeout: 30000 });
       if (result.exitCode !== 0) throw new Error(`Driver archive extraction failed: ${result.stderr}`);
     } else {
-      const listing = await runProcess("tar", ["-tzf", archive], { signal });
+      const listing = await run("tar", ["-tzf", archive], { signal });
       if (listing.exitCode !== 0 || listing.stdout.split("\n").some(name => name.startsWith("/") || name.split("/").includes(".."))) throw new Error("Unsafe driver archive paths");
-      const result = await runProcess("tar", ["-xzf", archive, "-C", unpack], { signal }); if (result.exitCode !== 0) throw new Error("Driver extraction failed");
+      const result = await run("tar", ["-xzf", archive, "-C", unpack], { signal }); if (result.exitCode !== 0) throw new Error("Driver extraction failed");
     }
     async function locate(dir, depth = 0) {
       if (depth > 3) return;
