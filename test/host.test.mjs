@@ -41,3 +41,6 @@ test("the session browser mode opens scoped tabs, requires native selection and 
 
 test("session application access authorizes only the selected program and cancels on revoke",
   () => lifecycle("application-access", /PASS: application access scopes tools/));
+
+test("multiple authorized tabs default to the most recently active tab when tab is omitted",
+  () => lifecycle("multi-tab-default", /PASS: omitted tab selects the most recently active/));

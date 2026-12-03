@@ -50,21 +50,147 @@ test("mode navigation rejects protected destinations and never returns snapshots
   assert.match((await engine.read("tab")).content, /Management data/, "manual references keep their existing behavior");
 });
 
-test("new same-tab reads replace snapshots; cursor pages and other tabs preserve them", async () => {
+test("recent same-document snapshots stay usable across reads, cursors, other tabs, and evict after cap", async () => {
   let clicks = 0;
-  const page = { evaluate: async () => ({ url: "https://example.com", epoch: 1 }), title: async () => "Pagination",
+  let epoch = 1;
+  const page = { evaluate: async () => ({ url: "https://example.com", epoch }), title: async () => "Pagination",
     locator: () => ({ ariaSnapshot: async () => "- paragraph: text\n".repeat(200), click: async () => { clicks++; } }) };
-  const engine = new BrowserEngine({ page: async () => page });
-  const old = await engine.read("tab");
-  const latest = await engine.read("tab", { limit: 400 });
-  await assert.rejects(engine.act("tab", { snapshot: old.snapshot, steps: [{ op: "click", selector: "button" }] }), /latest DOM snapshot for this tab/);
-  assert.equal(clicks, 0);
-  assert.ok(latest.omittedChars > 0);
-  assert.equal((await engine.read("tab", { cursor: latest.cursor })).snapshot, latest.snapshot);
+  const engine = new BrowserEngine({ page: async () => page }, { maxSnapshots: 3 });
+  const first = await engine.read("tab");
+  const second = await engine.read("tab", { limit: 400 });
+  assert.ok(second.omittedChars > 0);
+  // Earlier same-document snapshot remains valid for both cursor pagination and actions.
+  assert.equal((await engine.read("tab", { cursor: second.cursor })).snapshot, second.snapshot);
+  assert.equal((await engine.read("tab", { cursor: `${first.snapshot}:0`, limit: 400 })).snapshot, first.snapshot);
   await engine.read("other");
-  const result = await engine.act("tab", { snapshot: latest.snapshot, observe: "summary", steps: [{ op: "click", selector: "button" }] });
+  // Reading beyond maxSnapshots evicts the oldest snapshot.
+  const third = await engine.read("tab", { limit: 400 });
+  const fourth = await engine.read("tab", { limit: 400 });
+  await assert.rejects(engine.act("tab", { snapshot: first.snapshot, steps: [{ op: "click", selector: "button" }] }), /Snapshot is stale/);
+  assert.equal(clicks, 0);
+  // A retained earlier snapshot (second) still works on the same unchanged document.
+  const result = await engine.act("tab", { snapshot: second.snapshot, observe: "summary", steps: [{ op: "click", selector: "button" }] });
   assert.equal(result.completed.length, 1);
   assert.equal(clicks, 1);
+  // Post-action dispatch invalidates all pre-action snapshots for that tab.
+  await assert.rejects(engine.act("tab", { snapshot: third.snapshot, steps: [{ op: "click", selector: "button" }] }), /Snapshot is stale/);
+  await assert.rejects(engine.act("tab", { snapshot: fourth.snapshot, steps: [{ op: "click", selector: "button" }] }), /Snapshot is stale/);
+  // Document reload invalidates retained snapshots.
+  const beforeReload = await engine.read("tab");
+  epoch++;
+  await assert.rejects(engine.act("tab", { snapshot: beforeReload.snapshot, steps: [{ op: "click", selector: "button" }] }), /Snapshot is stale/);
+});
+
+test("default body root uses .first() when available; query pre-checks count for 0 and multiple matches", async () => {
+  const calls = [];
+  let queryMatches = [];
+  const makeQueryLocator = () => ({
+    count: async () => queryMatches.length,
+    evaluateAll: async (_fn, limit) => queryMatches.slice(0, limit),
+    ariaSnapshot: async () => {
+      if (queryMatches.length !== 1) throw new Error("strict mode violation");
+      return `- button "${queryMatches[0].text}" [ref=e1]`;
+    },
+  });
+  const page = {
+    evaluate: async () => ({ url: "https://example.com", epoch: 1 }),
+    title: async () => "Query & Body",
+    url: () => "https://example.com",
+    locator: selector => {
+      calls.push({ kind: "locator", selector });
+      const base = {
+        first: () => {
+          calls.push({ kind: "first", selector });
+          return {
+            ariaSnapshot: async () => '- button "Primary" [ref=e1]',
+            getByText: (text, opts) => { calls.push({ kind: "getByText", selector, text, opts }); return makeQueryLocator(); },
+          };
+        },
+        getByText: (text, opts) => { calls.push({ kind: "getByText", selector, text, opts }); return makeQueryLocator(); },
+        ariaSnapshot: async () => {
+          if (selector === ".dup") throw new Error("strict mode violation: resolved to 2 elements");
+          return '- button "Strict" [ref=e2]';
+        },
+        click: async () => {},
+      };
+      return base;
+    },
+  };
+  const engine = new BrowserEngine({ page: async () => page });
+  // Default body read calls .first() so duplicate <body> nodes do not fail strict mode.
+  const bodyRead = await engine.read("tab");
+  assert.match(bodyRead.content, /Primary/);
+  assert.ok(calls.some(entry => entry.kind === "first" && entry.selector === "xpath=/html/body"));
+  // Explicit multi-match selector stays strict.
+  await assert.rejects(engine.read("tab", { selector: ".dup" }), /Read scope matches multiple elements/);
+  // query with 0 matches returns bounded not_found without discarding existing snapshot.
+  queryMatches = [];
+  const missing = await engine.read("tab", { query: "MissingText", limit: 400 });
+  assert.equal(missing.status, "not_found");
+  assert.equal(missing.matchCount, 0);
+  assert.deepEqual(missing.matches, []);
+  assert.match(missing.message, /No element matched query/);
+  assert.ok(serialize(missing).length <= 400);
+  // query with multiple matches returns bounded ambiguous candidates without discarding existing snapshot.
+  queryMatches = Array.from({ length: 10 }, (_, index) => ({
+    index: index + 1, tag: "button", selector: `#btn-${index + 1}`, text: `Submit item ${index + 1} `.repeat(3).trim(),
+  }));
+  const ambiguous = await engine.read("tab", { query: "Submit", limit: 400 });
+  assert.equal(ambiguous.status, "ambiguous");
+  assert.equal(ambiguous.matchCount, 10);
+  assert.ok(ambiguous.matches.length < 10 && ambiguous.omittedMatches > 0);
+  assert.match(ambiguous.message, /matched 10 elements/);
+  assert.ok(serialize(ambiguous).length <= 400);
+  // query with 1 match returns a snapshot.
+  queryMatches = [{ index: 1, tag: "button", selector: "#btn-1", text: "Unique Submit" }];
+  const unique = await engine.read("tab", { query: "Unique Submit" });
+  assert.ok(unique.snapshot);
+  assert.match(unique.content, /Unique Submit/);
+  // Prior bodyRead snapshot is still valid after query misses/ambiguities and unique query read.
+  const acted = await engine.act("tab", {
+    snapshot: bodyRead.snapshot,
+    observation: { query: "GoneAfterAction" },
+    steps: [{ op: "click", selector: "#btn-1" }],
+  });
+  // observation query with 0 matches surfaces a clean readError instead of raw Playwright error.
+  queryMatches = [];
+  assert.equal(acted.completed.length, 1);
+  // Post-action observation ran while queryMatches had 1 item; test 0-match observation explicitly:
+  const readForMissingObs = await engine.read("tab");
+  const missingObsAct = await engine.act("tab", {
+    snapshot: readForMissingObs.snapshot,
+    observation: { query: "AbsentAfterAction" },
+    steps: [{ op: "click", selector: "#btn-1" }],
+  });
+  assert.equal(missingObsAct.completed.length, 1);
+  assert.match(missingObsAct.readError, /No element matched query/);
+});
+
+test("acting on an earlier retained snapshot refreshes aria refs when latest scoped read omitted them", async () => {
+  const refreshedScopes = [];
+  let clicks = 0;
+  const page = {
+    evaluate: async () => ({ url: "https://example.com", epoch: 1 }),
+    title: async () => "Ref Refresh",
+    url: () => "https://example.com",
+    locator: selector => ({
+      ariaSnapshot: async () => {
+        refreshedScopes.push(selector);
+        if (selector === "#sidebar") return '- link "Help" [ref=e20]';
+        return '- button "Save" [ref=e1]\n- link "Help" [ref=e20]';
+      },
+      click: async () => { clicks++; },
+    }),
+  };
+  const engine = new BrowserEngine({ page: async () => page });
+  const full = await engine.read("tab");
+  await engine.read("tab", { selector: "#sidebar" });
+  assert.deepEqual(refreshedScopes, ["xpath=/html/body", "#sidebar"]);
+  // Acting on full.snapshot with ref=e1 (absent from #sidebar snapshot) refreshes full's scope first.
+  const acted = await engine.act("tab", { snapshot: full.snapshot, observe: "summary", steps: [{ op: "click", ref: "e1" }] });
+  assert.equal(acted.completed.length, 1);
+  assert.equal(clicks, 1);
+  assert.deepEqual(refreshedScopes, ["xpath=/html/body", "#sidebar", "xpath=/html/body"]);
 });
 
 test("ordinary post-dispatch failure persists the receipt and never replays", async () => {

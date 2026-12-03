@@ -2,7 +2,7 @@
 
 Reference and control your existing, logged-in Chrome and Edge tabs from DeepSeek Harness, with compact page context and batched browser actions.
 
-Version `0.2.8` upgrades session browser and application access to direct one-switch toggles (no mandatory window or app pre-selection), refreshes the DoYourWeb logo and modern rounded pill switches across every surface, adds live auto-pairing on `/setup`, and hardens upload path boundaries and Draft 2020-12 MCP schema validation. See [browser workflow and diagnostics](docs/browser-workflow.md#english) and [app control](docs/annotations-and-apps.md#english).
+Version `0.2.9` strengthens browser reading and action reliability: per-tab snapshot history retains the recent 8 same-document snapshots (with automatic Playwright `aria-ref` refresh after narrower reads), default document `body` reads use `.first()` to handle pages with duplicate `body` nodes, `query` pre-checks `count()` to return structured `not_found` or `ambiguous` match lists within budget, and omitting `tab` with multiple authorized tabs defaults to the most recently active live tab. See [browser workflow and diagnostics](docs/browser-workflow.md#english) and [app control](docs/annotations-and-apps.md#english).
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,7 +25,7 @@ Browser tasks often depend on pages you have already opened and accounts you hav
 
 The project has two parts: a DSH plugin and a companion Manifest V3 extension. The plugin adds browser references to the native `@` and `/` menus; the extension supplies tab metadata and browser control. Once paired, the extension reconnects in the background without keeping its popup open.
 
-Current version: **0.2.8** for both the package and browser extension. See the [changelog](CHANGELOG.md).
+Current version: **0.2.9** for both the package and browser extension. See the [changelog](CHANGELOG.md).
 
 ## 02 · Preview
 
@@ -142,7 +142,7 @@ This requires a published package. If the registry returns `404`, use the local 
 ### Build and Install Locally
 
 ```sh
-git clone --branch ver0.2.8 https://github.com/SheepofSheep/dsh-doyourweb.git
+git clone --branch ver0.2.9 https://github.com/SheepofSheep/dsh-doyourweb.git
 cd dsh-doyourweb
 npm ci
 npm run build

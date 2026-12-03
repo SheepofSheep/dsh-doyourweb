@@ -4,7 +4,7 @@
 
 让 DeepSeek Harness 引用并操作你已经打开、保持登录的 Chrome 和 Edge 页面，用精简的页面上下文和批量操作减少重复读取。
 
-`0.2.8` 将浏览器与应用的会话免 `@` 访问升级为直接一键开关（打开即用，不再强制预选单个窗口或程序），更换全新 DoYourWeb Logo 与全端现代圆角胶囊开关，新增连接设置页无刷新自动获取配对码，并修复上传路径左边界校验与 MCP Draft 2020-12 Schema 兼容等问题。用法见[浏览器工作流与诊断](docs/browser-workflow.md)和[批注与应用控制](docs/annotations-and-apps.md)。
+`0.2.9` 强化浏览器读取与连续操作的健壮性：按标签页保留最近 8 个同文档快照并支持窄范围读取后的 `aria-ref` 自动刷新，默认 `body` 读取使用 `.first()` 兼容多 `body` 页面，`query` 预先 `count()` 并在 0 条/多条时返回受预算约束的 `not_found` 或 `ambiguous` 候选列表，多标签页已授权且未传 `tab` 时默认选择最近活跃的在线标签页。用法见[浏览器工作流与诊断](docs/browser-workflow.md)和[批注与应用控制](docs/annotations-and-apps.md)。
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -27,7 +27,7 @@
 
 项目由 DSH 插件和配套的 Manifest V3 浏览器扩展组成。插件接入原生 `@`、`/` 菜单，扩展提供标签页信息和控制通道。完成一次配对后，扩展会在后台重连，不必一直打开弹窗。
 
-当前版本为 **0.2.8**，包和浏览器扩展版本一致，变更见[更新记录](CHANGELOG.md)。
+当前版本为 **0.2.9**，包和浏览器扩展版本一致，变更见[更新记录](CHANGELOG.md)。
 
 ## 02 · 功能预览
 
@@ -145,7 +145,7 @@ dsh-doyourweb
 ### 构建并安装本地版本
 
 ```sh
-git clone --branch ver0.2.8 https://github.com/SheepofSheep/dsh-doyourweb.git
+git clone --branch ver0.2.9 https://github.com/SheepofSheep/dsh-doyourweb.git
 cd dsh-doyourweb
 npm ci
 npm run build
