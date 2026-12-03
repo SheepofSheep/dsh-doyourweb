@@ -22,9 +22,9 @@ README 的浏览器面板图由当前组件使用已安装 DSH 的 React/UI 图�
 
 ## DOM 读取与导航
 
-默认读取真实文档的 body，保留其内部普通 Shadow DOM 和 iframe 内容。`scope: "main"` 仅在存在唯一可见 main 时使用该区域，否则回退至文档 body。显式 `selector` 和 `query` 必须得到一个唯一读取根；逗号选择器本身有效，但匹配多个根时会报歧义，不会静默取第一个。可选择共同父节点或分别读取各区域。
+默认读取真实文档的首个 `body`（兼容存在多个 `body` 节点的页面），保留其内部普通 Shadow DOM 和 iframe 内容。`scope: "main"` 仅在存在唯一可见 main 时使用该区域，否则回退至文档 body。显式 `selector` 必须得到一个唯一读取根；逗号选择器本身有效，但匹配多个根时会报歧义，不会静默取第一个。`query` 会先检查匹配数：0 条返回 `not_found`，多条返回带选择器与摘要的 `ambiguous` 候选列表，均不覆盖当前快照。
 
-同一标签页的每次非 `cursor` DOM 读取都会生成新 snapshot 并替换旧 ID。动作和导航也会使旧快照失效。`cursor` 只分页当前已生成的快照，不替换 ID；读取其他标签页不影响当前标签页。动作必须使用该标签页最新返回的 snapshot。`omittedChars` 是当前快照文本尚未返回的字符数，不是整页遗漏字符数，也不是 token 数。例如返回 `cursor: "abcd1234:200"`、`omittedChars: 600` 时，用该 cursor 继续读剩余快照文本。
+同一标签页在文档未变化（URL 与 epoch 不变）时默认保留最近 8 个 DOM 快照，上下文注入或再次读取不会使刚拿到的旧快照立即失效；保留版本均支持 `cursor` 分页与 `browser_act`（若引用元素未出现在最新窄范围快照中，会在派发前自动刷新该范围的 `aria-ref`）。动作派发、导航、页面重载、WebMCP 调用与空闲释放仍会立即使旧快照失效；读取其他标签页不影响当前标签页。同一会话授权多个标签页时，省略 `tab` 参数会默认选择最近活跃的在线已授权标签页。`omittedChars` 是当前快照文本尚未返回的字符数，不是整页遗漏字符数，也不是 token 数。例如返回 `cursor: "abcd1234:200"`、`omittedChars: 600` 时，用该 cursor 继续读剩余快照文本。
 
 导航使用 `step.value`，例如先读取当前页，再调用：
 
@@ -66,9 +66,9 @@ README 的浏览器面板图由当前组件使用已安装 DSH 的 React/UI 图�
 
 ## English
 
-DOM reads use the actual document body, preserving its normal shadow content and iframe content. `scope: "main"` selects a unique visible main landmark, otherwise falls back to the document body. Explicit `selector` and `query` must resolve to one root. Comma selectors work with one match; multiple matches produce an ambiguity error. Choose a common parent or read each scope separately.
+DOM reads use the first actual document body (avoiding strict-mode failures when a page contains duplicate body nodes), preserving its normal shadow content and iframe content. `scope: "main"` selects a unique visible main landmark, otherwise falls back to the document body. Explicit `selector` must resolve to one root; comma selectors work with one match, while multiple matches produce an ambiguity error. `query` pre-checks the match count: 0 matches return `not_found`, and multiple matches return an `ambiguous` candidate list without overwriting saved snapshots.
 
-Each new DOM read without `cursor` replaces that tab's snapshot ID. Actions and navigation also invalidate old snapshots. Cursor pagination keeps the same ID, and reading another tab does not replace this tab's snapshot. Always act with the latest ID for that tab. `omittedChars` counts remaining characters in the already-generated snapshot text, not all unread page characters or tokens. For example, `cursor: "abcd1234:200"` and `omittedChars: 600` mean that cursor continues the remaining snapshot text.
+Each tab retains up to 8 recent DOM snapshots for the same unchanged document (`url` and `epoch`), so additional reads or context injection do not immediately invalidate an earlier snapshot. Retained snapshots continue to work for `cursor` pagination and `browser_act` (automatically refreshing Playwright `aria-ref` mappings if a narrower read happened in between). Actions, navigation, reloads, WebMCP calls, and idle detach still invalidate prior snapshots; reading another tab never affects the current tab. When multiple tabs are authorized in a conversation, omitting `tab` defaults to the most recently active live authorized tab. `omittedChars` counts remaining characters in the already-generated snapshot text, not all unread page characters or tokens. For example, `cursor: "abcd1234:200"` and `omittedChars: 600` mean that cursor continues the remaining snapshot text.
 
 For navigation, first read the current page, then use the JSON example above: the destination belongs in `step.value`. `url` and `target` are not aliases. A missing value or unsupported URL scheme rejects the entire batch before any preceding action is dispatched. HTTP/HTTPS and local file URLs are supported. Read the new page before further actions.
 

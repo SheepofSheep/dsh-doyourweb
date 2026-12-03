@@ -98,10 +98,78 @@ function boundAction(result, cap = 1400) {
   return result;
 }
 
+function boundedQueryResult(info, limit, extra) {
+  const query = clip(info.query, Math.min(80, Math.floor(limit / 6)));
+  const matches = (info.matches || []).map(match => ({ ...match }));
+  const result = {
+    ...extra,
+    url: clip(info.url, Math.min(512, Math.floor(limit / 5))),
+    title: clip(info.title, Math.min(128, Math.floor(limit / 10))),
+    query,
+    status: info.status,
+    matchCount: info.matchCount,
+    matches,
+    ...(info.matchCount > matches.length ? { omittedMatches: info.matchCount - matches.length } : {}),
+    message: info.status === "not_found"
+      ? `No element matched query "${query}". Try different query text, a CSS selector, or omit query to read the page.`
+      : `Query "${query}" matched ${info.matchCount} elements. Narrow the query or pass a unique selector from matches.`,
+  };
+  if (result.url !== info.url || result.title !== info.title) result.metadataTruncated = true;
+  while (result.matches.length && serialize(result).length > limit) {
+    result.matches.pop();
+    result.omittedMatches = info.matchCount - result.matches.length;
+  }
+  for (const field of ["title", "url"]) {
+    if (serialize(result).length <= limit) break;
+    delete result[field];
+    result.metadataTruncated = true;
+  }
+  while (serialize(result).length > limit && result.message.length > 24) {
+    result.message = clip(result.message, Math.floor(result.message.length / 2));
+  }
+  return result;
+}
+
+async function describeQueryMatches(locator, maxMatches = 8) {
+  if (typeof locator.evaluateAll !== "function") return [];
+  try {
+    return await locator.evaluateAll((nodes, limit) => nodes.slice(0, limit).map((node, index) => {
+      const tag = (node.localName || node.tagName || "element").toLowerCase();
+      const role = node.getAttribute?.("role") || undefined;
+      const text = (node.innerText ?? node.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+      let selector;
+      if (node.id && typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+        const candidate = `#${CSS.escape(node.id)}`;
+        try {
+          if (node.ownerDocument?.querySelectorAll?.(candidate).length === 1) selector = candidate;
+        } catch {}
+      }
+      if (!selector) {
+        for (const attr of ["data-testid", "name", "aria-label"]) {
+          const value = node.getAttribute?.(attr);
+          if (value && value.length <= 60) {
+            const candidate = `${tag}[${attr}=${JSON.stringify(value)}]`;
+            try {
+              if (node.ownerDocument?.querySelectorAll?.(candidate).length === 1) {
+                selector = candidate;
+                break;
+              }
+            } catch {}
+          }
+        }
+      }
+      return { index: index + 1, tag, ...(role ? { role } : {}), ...(selector ? { selector } : {}), text };
+    }), maxMatches);
+  } catch {
+    return [];
+  }
+}
+
 export class BrowserEngine {
-  constructor(bridge, { snapshotChars = 2400, artifactDir, captureRetention = false } = {}) {
+  constructor(bridge, { snapshotChars = 2400, maxSnapshots = 8, artifactDir, captureRetention = false } = {}) {
     this.bridge = bridge;
     this.snapshotChars = snapshotChars;
+    this.maxSnapshots = Math.max(1, Math.min(32, maxSnapshots));
     this.artifactDir = artifactDir;
     this.captureStore = captureRetention ? new CaptureStore(artifactDir) : undefined;
     this.states = new Map();
@@ -166,34 +234,137 @@ export class BrowserEngine {
     finally { if (this.queues.get(ref) === current) this.queues.delete(ref); }
   }
 
+  getSnapshot(ref, id) {
+    const entry = this.states.get(ref);
+    if (!entry) return undefined;
+    if (entry instanceof Map) return id ? entry.get(id) : [...entry.values()].at(-1);
+    return !id || entry.id === id ? entry : undefined;
+  }
+
+  latestSnapshot(ref) {
+    const entry = this.states.get(ref);
+    if (!entry) return undefined;
+    return entry instanceof Map ? [...entry.values()].at(-1) : entry;
+  }
+
+  rememberSnapshot(ref, state) {
+    let history = this.states.get(ref);
+    if (!(history instanceof Map)) {
+      history = new Map();
+      this.states.set(ref, history);
+    }
+    const previous = [...history.values()].at(-1);
+    if (previous && (previous.epoch !== state.epoch || previous.url !== state.url)) {
+      history.clear();
+    }
+    history.delete(state.id);
+    history.set(state.id, state);
+    while (history.size > this.maxSnapshots) {
+      history.delete(history.keys().next().value);
+    }
+  }
+
+  async resolveReadRoot(page, options = {}) {
+    if (options.selector) return page.locator(options.selector);
+    // CSS locators pierce shadow roots, which may contain additional body nodes;
+    // .first() also prevents strict-mode failures when a page has multiple body nodes.
+    let root = page.locator("xpath=/html/body");
+    if (typeof root.first === "function") root = root.first();
+    if (options.scope === "main") {
+      const main = page.locator("main, [role='main']");
+      if (typeof main.count === "function" && await main.count() === 1 && await main.isVisible()) root = main;
+    }
+    return root;
+  }
+
+  async refreshRefs(page, state, document, signal) {
+    checkpoint(signal);
+    const scopeOptions = state.scopeOptions || {};
+    let root;
+    try {
+      root = await this.resolveReadRoot(page, scopeOptions);
+      if (scopeOptions.query) {
+        const queried = root.getByText(scopeOptions.query, { exact: false });
+        if (typeof queried.count === "function" && await queried.count() === 1) root = queried;
+        else root = await this.resolveReadRoot(page, {});
+      }
+      await root.ariaSnapshot({ mode: "ai", depth: scopeOptions.depth || 8, timeout: 8000, signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (scopeOptions.selector || scopeOptions.query || scopeOptions.scope === "main") {
+        const fallback = await this.resolveReadRoot(page, {});
+        await fallback.ariaSnapshot({ mode: "ai", depth: scopeOptions.depth || 8, timeout: 8000, signal });
+      } else {
+        throw error;
+      }
+    }
+    checkpoint(signal);
+    const after = await this.document(page);
+    if (after.epoch !== document.epoch || after.url !== document.url) {
+      throw new Error("Page navigated while preparing action; read it again");
+    }
+  }
+
   async document(page) {
     return page.evaluate(() => ({ url: location.href, epoch: performance.timeOrigin }));
   }
 
-  async snapshot(ref, page, options = {}, signal) {
+  async snapshot(ref, page, options = {}, signal, { allowQueryResult = false } = {}) {
     checkpoint(signal);
     const before = await this.document(page);
     if (!canControl(before.url)) throw new Error("This tab navigated to an unsupported URL");
-    // CSS locators pierce shadow roots, which may contain additional body nodes.
-    let root = page.locator("xpath=/html/body");
-    if (options.scope === "main") {
-      const main = page.locator("main, [role='main']");
-      if (await main.count() === 1 && await main.isVisible()) root = main;
+    let root = await this.resolveReadRoot(page, options);
+    if (options.query) {
+      root = root.getByText(options.query, { exact: false });
+      if (typeof root.count === "function") {
+        const matchCount = await root.count();
+        if (matchCount === 0) {
+          if (!allowQueryResult) {
+            throw new Error(`No element matched query "${clip(options.query, 80)}". Try different query text, a CSS selector, or omit query to read the page.`);
+          }
+          const after = await this.document(page);
+          checkpoint(signal);
+          if (before.epoch !== after.epoch || before.url !== after.url) throw new Error("Page navigated while reading; read it again");
+          return { queryOutcome: true, status: "not_found", query: options.query, matchCount: 0, matches: [], ...after, title: await page.title() };
+        }
+        if (matchCount > 1) {
+          if (!allowQueryResult) {
+            throw new Error(`Query "${clip(options.query, 80)}" matched ${matchCount} elements. Narrow the query or pass a unique selector.`);
+          }
+          const matches = await describeQueryMatches(root, 8);
+          const after = await this.document(page);
+          checkpoint(signal);
+          if (before.epoch !== after.epoch || before.url !== after.url) throw new Error("Page navigated while reading; read it again");
+          return { queryOutcome: true, status: "ambiguous", query: options.query, matchCount, matches, ...after, title: await page.title() };
+        }
+      }
     }
-    if (options.selector) root = page.locator(options.selector);
-    if (options.query) root = root.getByText(options.query, { exact: false });
     let text;
     try {
       text = await root.ariaSnapshot({ mode: "ai", depth: options.depth || 8, timeout: 8000, signal });
     } catch (error) {
-      if (!error.message?.includes("strict mode violation")) throw error;
-      throw new Error("Read scope matches multiple elements. Choose one unique root (for example their common parent), or read each scope separately. Comma selectors are supported when they resolve to one element.", { cause: error });
+      if (error.message?.includes("strict mode violation")) {
+        if (options.query) {
+          throw new Error(`Query "${clip(options.query, 80)}" matched multiple elements. Narrow the query or pass a unique selector.`, { cause: error });
+        }
+        throw new Error("Read scope matches multiple elements. Choose one unique root (for example their common parent), or read each scope separately. Comma selectors are supported when they resolve to one element.", { cause: error });
+      }
+      if (options.query && error.message?.includes("does not match any element")) {
+        if (allowQueryResult) {
+          return { queryOutcome: true, status: "not_found", query: options.query, matchCount: 0, matches: [], ...before, title: await page.title() };
+        }
+        throw new Error(`No element matched query "${clip(options.query, 80)}". Try different query text, a CSS selector, or omit query to read the page.`, { cause: error });
+      }
+      throw error;
     }
     const after = await this.document(page);
     checkpoint(signal);
     if (before.epoch !== after.epoch || before.url !== after.url) throw new Error("Page navigated while reading; read it again");
-    const state = { id: randomUUID().slice(0, 8), text, ...after, title: await page.title(), ref };
-    this.states.set(ref, state);
+    const state = {
+      id: randomUUID().slice(0, 8), text, ...after, title: await page.title(), ref,
+      scopeOptions: { scope: options.scope, selector: options.selector, query: options.query, depth: options.depth },
+    };
+    this.rememberSnapshot(ref, state);
     return state;
   }
 
@@ -203,7 +374,7 @@ export class BrowserEngine {
       const limit = Math.max(400, Math.min(8000, options.limit || this.snapshotChars));
       if (options.cursor) {
         const [id, offset] = options.cursor.split(":");
-        const state = this.states.get(ref);
+        const state = this.getSnapshot(ref, id);
         const document = await this.document(page);
         if (!state || state.id !== id || document.epoch !== state.epoch || document.url !== state.url) {
           throw new Error("Snapshot cursor is stale; read the page again without cursor");
@@ -214,10 +385,11 @@ export class BrowserEngine {
         state.refsAvailable = true;
         return chunk;
       }
-      const state = await this.snapshot(ref, page, options, signal);
+      const state = await this.snapshot(ref, page, options, signal, { allowQueryResult: true });
       checkpoint(signal);
-      return boundedChunk(state, 0, limit, { tab: ref,
-        ...(this.receipts.has(ref) ? { lastAction: this.receipts.get(ref) } : {}) });
+      const extra = { tab: ref, ...(this.receipts.has(ref) ? { lastAction: this.receipts.get(ref) } : {}) };
+      if (state.queryOutcome) return boundedQueryResult(state, limit, extra);
+      return boundedChunk(state, 0, limit, extra);
     }, signal, false, options.pageAccess));
   }
 
@@ -234,7 +406,8 @@ export class BrowserEngine {
     return this.serial(ref, () => this.withPage(ref, async (page, actionSignal) => {
       signal = actionSignal;
       checkpoint(signal);
-      const state = this.states.get(ref);
+      const state = this.getSnapshot(ref, options.snapshot);
+      const latest = this.latestSnapshot(ref);
       const actionId = randomUUID().slice(0, 8);
       const uploads = new Map();
       let document = await this.document(page);
@@ -242,7 +415,7 @@ export class BrowserEngine {
       try {
         pageAccess?.assertUrl(document.url);
         if (!state || options.snapshot !== state.id || document.epoch !== state.epoch || document.url !== state.url) {
-          throw new Error("Snapshot is stale. Use the latest DOM snapshot for this tab; a new read without cursor replaces it, while cursor pages and reads of other tabs do not. Call browser_read before acting; no actions were performed.");
+          throw new Error("Snapshot is stale. Recent DOM snapshots for the same unchanged document remain valid, while navigation, page reload, actions, idle detach, or eviction invalidate older snapshots. Call browser_read before acting; no actions were performed.");
         }
         if (state.refsAvailable === false && options.steps.some(step => step.ref || step.toRef)) throw new Error("Handle receipt withheld element refs. Read its cursor before using refs, or continue with selectors; old refs must not be reused.");
         for (const step of options.steps) {
@@ -267,6 +440,10 @@ export class BrowserEngine {
             await access(resolved, constants.R_OK); files.push(resolved);
           }
           uploads.set(index, files);
+        }
+        const usedRefs = options.steps.flatMap(step => [step.ref, step.toRef].filter(Boolean));
+        if (usedRefs.length && latest && state !== latest && usedRefs.some(item => !latest.text?.includes(`[ref=${item}]`))) {
+          await this.refreshRefs(page, state, document, signal);
         }
       } catch (error) {
         // A rejected retry must never destroy the evidence of a batch that may have

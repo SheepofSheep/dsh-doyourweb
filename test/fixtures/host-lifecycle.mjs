@@ -208,6 +208,51 @@ try {
     assert.equal((await browser.setAccess({ sessionId: agent.session.id, enabled: false })).enabled, false);
     await fiber.dispose();
     console.log("PASS: session browser tools scope new tabs and native tab selections and preserve manual references.");
+  } else if (process.argv[3] === "multi-tab-default") {
+    let bridge;
+    const start = BrowserBridge.prototype.start;
+    BrowserBridge.prototype.start = async function () { bridge = this; return start.call(this); };
+    WebMCP.prototype.list = async () => ({ supported: false, tools: [] });
+    BrowserEngine.prototype.read = async ref => ({ tab: ref });
+    const fiber = root.plugin(plugin); await fiber.await();
+    const browser = root.get("browserTabs");
+    const agent = { session: { id: "multi-tab-session" } };
+    const ref = id => `dsh-browser://runtime/${id}`;
+    const first = { id: 1, ref: ref(1), windowId: 7, url: "https://example.org/one", title: "One", lastAccessed: 100 };
+    const second = { id: 2, ref: ref(2), windowId: 7, url: "https://example.org/two", title: "Two", lastAccessed: 200 };
+    const third = { id: 3, ref: ref(3), windowId: 7, url: "https://example.org/three", title: "Three", lastAccessed: 300 };
+    const profile = { id: "runtime", sourceId: "profile-source", browser: "Edge", windows: new Set([7]),
+      tabs: new Map([[1, first]]) };
+    bridge.profiles.set(profile.id, profile);
+    let nextOpen = 2;
+    bridge.request = async (_profile, method, args) => {
+      assert.equal(method, "dsh.openTab");
+      const created = nextOpen++ === 2 ? second : third;
+      assert.equal(args[1], created.url);
+      profile.tabs.set(created.id, created);
+      return { tabId: created.id };
+    };
+    const read = tools.get("browser_read"), open = tools.get("browser_open");
+    await browser.setAccess({ sessionId: agent.session.id, enabled: true });
+    // Opening multiple tabs defaults omitted tab to the most recently opened tab.
+    await open.execute({ url: second.url }, { agent });
+    await open.execute({ url: third.url }, { agent });
+    assert.deepEqual(await read.execute({ mode: "dom" }, { agent }), { tab: third.ref });
+    // Explicitly using an earlier authorized tab makes it the new most recently active tab.
+    assert.deepEqual(await read.execute({ tab: second.ref, mode: "dom" }, { agent }), { tab: second.ref });
+    assert.deepEqual(await read.execute({ mode: "dom" }, { agent }), { tab: second.ref });
+    // Closing the most recent tab automatically falls back to the remaining live authorized tab.
+    profile.tabs.delete(second.id);
+    assert.deepEqual(await read.execute({ mode: "dom" }, { agent }), { tab: third.ref });
+    // Explicit unauthorized tab still rejects.
+    await assert.rejects(read.execute({ tab: first.ref, mode: "dom" }, { agent }), /not referenced by the user/);
+    // Manual @ citation updates recency immediately.
+    profile.tabs.set(second.id, second);
+    const manual = { id: "cite-first", source: { kind: "user" }, content: [{ type: "text", text: first.ref }] };
+    await root.waterfall("agent/pre-step", { agent, messages: [manual] }, () => Promise.resolve({ kind: "enter", messages: [manual] }));
+    assert.deepEqual(await read.execute({ mode: "dom" }, { agent }), { tab: first.ref });
+    await fiber.dispose();
+    console.log("PASS: omitted tab selects the most recently active authorized tab and preserves authorization boundaries.");
   } else if (process.argv[3] === "original-input") {
     BrowserEngine.prototype.upload = async (_ref, args) => ({ uploaded: args.files });
     const fiber = root.plugin(plugin); await fiber.await();

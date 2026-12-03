@@ -235,7 +235,33 @@ try {
     document.querySelector("#issue-overlay").remove(); document.querySelector("#issue-widget").remove();
     document.querySelector("iframe:not(#upload-frame)").contentDocument.querySelector("button").textContent = "Frame button";
   });
-  console.log("PASS: duplicate shadow body fails the former CSS root; document root preserves normal shadow actions, frame refs, cross-origin frame selectors, main fallback and strict explicit selectors through the real extension/CDP bridge.");
+  // Duplicate direct <body> element under <html> must not fail default reads.
+  await page.evaluate(() => {
+    const extraBody = document.createElement("body");
+    extraBody.id = "extra-body";
+    extraBody.textContent = "Duplicate document body";
+    document.documentElement.append(extraBody);
+  });
+  const dupBodyRead = await engine.read(tab.ref, { limit: 8000 });
+  assert.match(dupBodyRead.content, /Browser test/);
+  await page.evaluate(() => document.querySelector("#extra-body")?.remove());
+  // query pre-checks count: 0 returns not_found, >1 returns ambiguous matches, 1 returns a snapshot.
+  const queryMissing = await engine.read(tab.ref, { query: "NoSuchLabelAnywhere" });
+  assert.equal(queryMissing.status, "not_found");
+  assert.equal(queryMissing.matchCount, 0);
+  const queryMulti = await engine.read(tab.ref, { query: "e" });
+  assert.equal(queryMulti.status, "ambiguous");
+  assert.ok(queryMulti.matchCount > 1 && queryMulti.matches.length > 0);
+  // Multi-version snapshots: reading a narrow scope does not break acting with an earlier same-document snapshot ref.
+  const fullSnap = await engine.read(tab.ref, { limit: 8000 });
+  const scopedNavSnap = await engine.read(tab.ref, { selector: "nav" });
+  assert.notEqual(scopedNavSnap.snapshot, fullSnap.snapshot);
+  const fullSaveRef = fullSnap.content.match(/button "Save" \[ref=(e\d+)\]/)?.[1];
+  assert.ok(fullSaveRef, fullSnap.content);
+  const retainedAct = await engine.act(tab.ref, { snapshot: fullSnap.snapshot, observe: "summary", steps: [{ op: "click", ref: fullSaveRef }] });
+  assert.equal(retainedAct.completed.length, 1);
+  await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelector("#out").textContent = ""; });
+  console.log("PASS: duplicate document/shadow body reads safely; query returns not_found/ambiguous candidates; retained same-document snapshots refresh refs; explicit selectors remain strict through the real extension/CDP bridge.");
   const currentInitial = await engine.read(tab.ref);
   const nameRef = currentInitial.content.match(/textbox "Name" \[ref=(e\d+)\]/)?.[1];
   const saveRef = currentInitial.content.match(/button "Save" \[ref=(e\d+)\]/)?.[1];
