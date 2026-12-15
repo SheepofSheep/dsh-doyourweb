@@ -8,6 +8,10 @@ const unpair = document.querySelector("#unpair");
 const stop = document.querySelector("#stop-operation");
 const annotate = document.querySelector("#annotate");
 const pageFeedback = document.querySelector("#page-feedback");
+const liveActivity = document.querySelector("#live-activity");
+const liveActivityText = document.querySelector("#live-activity-text");
+const liveActivityStep = document.querySelector("#live-activity-step");
+const liveActivityProgress = document.querySelector("#live-activity-progress");
 let pageActionPending = false;
 let connected = false;
 let refreshPending = false;
@@ -38,6 +42,25 @@ async function refresh() {
     compatibility.textContent = state.compatibilityWarning || "";
     document.querySelector("#version").textContent = `扩展 ${chrome.runtime.getManifest().version} · 主机 ${state.connected ? state.hostVersion || "等待版本信息" : "未连接"}`;
     stop.disabled = annotate.disabled = pageActionPending || !connected;
+    const currentActivity = state.connected ? state.currentActivity : undefined;
+    if (liveActivity) {
+      liveActivity.hidden = !currentActivity;
+      if (liveActivityText) liveActivityText.textContent = currentActivity ? currentActivity.action : "";
+      const hasSteps = !!(currentActivity?.stepIndex && currentActivity?.stepTotal && currentActivity.stepTotal > 1);
+      const pct = typeof currentActivity?.progress === "number"
+        ? Math.round(Math.max(4, Math.min(100, currentActivity.progress * 100)))
+        : hasSteps ? Math.round((currentActivity.stepIndex / currentActivity.stepTotal) * 100) : null;
+      if (liveActivityStep) {
+        liveActivityStep.hidden = !hasSteps;
+        liveActivityStep.textContent = hasSteps ? `${currentActivity.stepIndex}/${currentActivity.stepTotal}${pct !== null ? ` · ${pct}%` : ""}` : "";
+      }
+      if (liveActivityProgress) {
+        if (pct !== null) liveActivityProgress.value = pct;
+        else liveActivityProgress.removeAttribute?.("value");
+      }
+    }
+    stop.dataset.active = currentActivity ? "true" : "false";
+    stop.textContent = currentActivity ? "停止并接管当前页操作" : "停止当前页操作";
     const waiting = state.pairing !== undefined && !state.stopped;
     // Do not fight the user's own toggle while its request is in flight.
     if (!enabled.disabled) enabled.checked = !state.stopped;

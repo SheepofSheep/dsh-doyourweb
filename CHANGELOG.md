@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.3.0 · 2026-12-15
+
+- 新增动词优先的**微点阵仪（Dot-Matrix）实时操控状态栏**（`src/activity-dock.js`、`src/activity-model.js`），挂载至 DSH 原生 `conversation.input.dock` 槽位并默认开启**常驻待命模式**（空闲时收窄至 38px 轻盈待命条；关闭常驻则平滑进出场）。主行直接展示当前正在执行的动作与语义标签，副行展示目标对象、前台保持提示与多任务并发计数；左侧换用 3×3 动态 LED 点阵（随 `idle` / `scan` / `pulse` / `flow` / `waiting` / `completed` / `failed` 切换形态），底部换用 24 颗微灯珠进度轨并保留原生 `<progress>` 读屏语义与折叠区 `inert` 无障碍隔离；面板「设置」页支持状态栏开关、常驻切换、3 种外观风格（磨砂玻璃 / 极简细线 / 浮岛胶囊）、7 种左侧图标（默认微点阵）与实时预览。同步在侧栏 `BrowserPanel` 与扩展弹窗展示实时操控进度卡片。
+- 新增应用操控前台保持提示与跨端统一领域模型（`src/activity-model.js`、`src/activity-tracker.js`）：统一进度计算公式（缺失 `progress` 时按 `(stepIndex - 0.35) / stepTotal` 回退，不再把 0 进度抬高为 4%），并确保琥珀色「保持前台」提示仅在 `running` / `waiting` 态生效，终态（`completed` / `failed` / `cancelled`）不再残留错误警告条。
+- 升级浏览器隔离世界操控可视化（`extension/activity.js`、`src/activity.js`、`src/engine.js`、`src/webmcp.js`）：采用闭合 Shadow DOM 与 `pointer-events: none`，提供 DeepSeek 蓝视口呼吸边框、3×3 动态点阵与 20 颗微灯珠进度轨、动词优先顶部状态胶囊（附带目标名称）、四角取景器准星元素框选、非线性缓动虚拟指针、双层点击波纹、流动拖拽虚线轨迹与密码脱敏；截图期间自动隐藏，并将 `waiting` 态看门狗延长至 300 秒（活跃态 30 秒）。
+- 新增自适应帧率 Windows 点击穿透分层可视化覆盖层（`src/apps/overlay.js`、`src/apps/service.js`）：通过 Win32 `UpdateLayeredWindow` + `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` 实现高 DPI、不抢焦点、跟随系统浅深色的目标窗口四角准星高亮边框、3×3 点阵图标与 20 颗微灯珠轨的动词优先状态胶囊（集成前台提示、支持省略号裁剪防溢出）、缓动虚拟指针与双层点击波纹；动画过渡 33ms、静止/等待态自动降频至 220ms，`waiting` 态看门狗延长至 300 秒；截屏前同步隐藏，非 Windows 与测试环境自动降级为空实现。
+- 新增统一状态追踪器 `src/activity-tracker.js` 及严格校验 Remote RPC 接口 `browserTabs/activity`、`browserTabs/stopActivity`；`focus` 同时支持聚焦网页标签与应用窗口。
+- 优化诊断日志分级与开关（`src/diagnostics.js`、`src/protocol.js`、`src/bridge.js`、`src/host.js`、`src/browser-panel.js`）：将诊断事件划分为**错误（`error`）**、**警告（`warn`）**、**正常（`info`）**三层，默认关闭「记录正常日志」（`recordInfo: false`）以聚焦错误与警告分析并减少扩展侧冗余上报，支持在「诊断日志」页独立开关、按级别筛选、查看错误/警告代码汇总并按当前筛选引用到草稿或导出。
+- 全面优化中英文 `README.md` / `README.zh-CN.md` 视觉排版、信息分组与文档同步，新增真实组件预览图 `docs/activity-dock.png` 并清理重复条目与过期版本说明。
+
 ## 0.2.9 · 2026-12-03
 
 - 修复默认读取根节点 `xpath=/html/body` 在页面存在多个 `body` 节点时触发 Playwright 严格模式错误的问题：默认文档根统一使用 `.first()`，同时保留显式 `selector` 的唯一性严格校验。

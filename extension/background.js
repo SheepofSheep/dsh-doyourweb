@@ -23,6 +23,7 @@ let hostCompatibility;
 const favicons = new Map();
 const tabRevisions = new Map();
 const attached = new Set();
+const tabActivities = new Map();
 let attachmentWrites = Promise.resolve();
 function rememberAttachments() {
   const ownedTabs = [...attached];
@@ -227,6 +228,7 @@ function disconnect() {
   connection?.close();
   const tabIds = [...attached];
   attached.clear();
+  tabActivities.clear();
   cleanup = cleanup.then(async () => {
     await rememberAttachments();
     await Promise.all(tabIds.map(async tabId => {
@@ -281,6 +283,28 @@ async function connect() {
             : version !== chrome.runtime.getManifest().version ? "主机与扩展版本不同，请同步更新。" : "" };
         return;
       }
+      if (message.method === "dsh.activity.state") {
+        const params = message.params || {};
+        if (Number.isSafeInteger(params.tabId)) {
+          if (params.active) {
+            tabActivities.set(params.tabId, {
+              action: typeof params.action === "string" ? params.action : "正在操作页面",
+              detail: typeof params.detail === "string" ? params.detail : "",
+              stepIndex: Number.isSafeInteger(params.stepIndex) ? params.stepIndex : undefined,
+              stepTotal: Number.isSafeInteger(params.stepTotal) ? params.stepTotal : undefined,
+              progress: typeof params.progress === "number" && Number.isFinite(params.progress) ? params.progress : undefined,
+              stoppable: params.stoppable === true,
+            });
+            void chrome.action.setBadgeText({ tabId: params.tabId, text: "ACT" }).catch(() => {});
+            void chrome.action.setBadgeBackgroundColor({ tabId: params.tabId, color: "#325fc2" }).catch(() => {});
+          } else {
+            tabActivities.delete(params.tabId);
+            void chrome.action.setBadgeText({ tabId: params.tabId, text: attached.has(params.tabId) ? "DSH" : "" }).catch(() => {});
+            if (attached.has(params.tabId)) void chrome.action.setBadgeBackgroundColor({ tabId: params.tabId, color: "#237841" }).catch(() => {});
+          }
+        }
+        return;
+      }
       if (message.method === "dsh.pairing") {
         pairing = message.params;
         void updateStatus();
@@ -332,6 +356,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 });
 chrome.debugger.onDetach.addListener((source, reason) => {
   const controlled = attached.delete(source.tabId);
+  tabActivities.delete(source.tabId);
   if (controlled) void rememberAttachments().catch(console.warn);
   void chrome.action.setBadgeText({ tabId: source.tabId, text: "" }).catch(() => {});
   if (controlled) send({ method: "chrome.debugger.onDetach", params: [source, reason] });
@@ -341,7 +366,7 @@ chrome.tabs.onUpdated.addListener((tabId, change = {}) => {
   scheduleInventory();
 });
 chrome.tabs.onCreated.addListener(scheduleInventory);
-chrome.tabs.onRemoved.addListener(tabId => { tabRevisions.delete(tabId); scheduleInventory(); });
+chrome.tabs.onRemoved.addListener(tabId => { tabRevisions.delete(tabId); tabActivities.delete(tabId); scheduleInventory(); });
 chrome.tabs.onActivated.addListener(scheduleInventory);
 chrome.tabs.onAttached.addListener(scheduleInventory);
 chrome.tabs.onDetached.addListener(scheduleInventory);
@@ -363,7 +388,11 @@ chrome.runtime.onMessage.addListener((message, _sender, respond) => {
       return;
     }
     if (message.type === "status") {
-      respond({ connected, availableTabs, controlledTabs: attached.size, stopped, paired: !!token,
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+      const currentActivity = activeTab?.id ? tabActivities.get(activeTab.id) : undefined;
+      respond({ connected, availableTabs, controlledTabs: attached.size, activeOperations: tabActivities.size,
+        ...(currentActivity ? { currentActivity } : {}),
+        stopped, paired: !!token,
         extensionVersion: chrome.runtime.getManifest().version,
         ...(connected ? hostCompatibility : {}),
         pairing: pairing === undefined ? undefined : { code: pairing.code, expiresAt: pairing.expiresAt }, port });

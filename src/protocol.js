@@ -105,8 +105,12 @@ const invocations = [
     result: result("browserTabs/annotationSession", { ok: "boolean", drafts: "array" }) },
   { method: "manage", parameters: request("browserTabs/manage", {}),
     result: result("browserTabs/manage", { url: "string" }) },
-  { method: "diagnostics", parameters: request("browserTabs/diagnostics", { clear: "boolean", enabled: "boolean" }),
-    result: result("browserTabs/diagnostics", { enabled: "boolean", capacity: "number", events: "array", version: "string", extensions: "array" }) },
+  { method: "diagnostics", parameters: request("browserTabs/diagnostics", { clear: "boolean", enabled: "boolean", recordInfo: "boolean" }),
+    result: result("browserTabs/diagnostics", { enabled: "boolean", recordInfo: "boolean", capacity: "number", events: "array", summary: "object", version: "string", extensions: "array" }) },
+  { method: "activity", parameters: request("browserTabs/activity", { sessionId: "string" }),
+    result: result("browserTabs/activity", { active: "array", recent: "array", revision: "number" }) },
+  { method: "stopActivity", parameters: request("browserTabs/stopActivity", { id: "string", sessionId: "string" }),
+    result: result("browserTabs/stopActivity", { stopped: "boolean" }) },
 ];
 
 export const descriptors = invocations.map(({ method, parameters, result: codec }) => ({

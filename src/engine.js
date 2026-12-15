@@ -5,6 +5,7 @@ import { constants } from "node:fs";
 import { canControl } from "./protocol.js";
 import { clip, serialize } from "./output.js";
 import { browserActivity } from "./activity.js";
+import { describeBrowserStep, resolveMatrixPattern } from "./activity-tracker.js";
 import { NetworkCapture } from "./network.js";
 import { CaptureStore } from "./captures.js";
 
@@ -166,12 +167,13 @@ async function describeQueryMatches(locator, maxMatches = 8) {
 }
 
 export class BrowserEngine {
-  constructor(bridge, { snapshotChars = 2400, maxSnapshots = 8, artifactDir, captureRetention = false } = {}) {
+  constructor(bridge, { snapshotChars = 2400, maxSnapshots = 8, artifactDir, captureRetention = false, activity } = {}) {
     this.bridge = bridge;
     this.snapshotChars = snapshotChars;
     this.maxSnapshots = Math.max(1, Math.min(32, maxSnapshots));
     this.artifactDir = artifactDir;
     this.captureStore = captureRetention ? new CaptureStore(artifactDir) : undefined;
+    this.activity = activity;
     this.states = new Map();
     this.queues = new Map();
     this.receipts = new Map();
@@ -205,23 +207,109 @@ export class BrowserEngine {
     this.networks.clear();
   }
 
-  async withPage(ref, operation, signal, active = false, pageAccess) {
+  tabIdentity(ref, fallbackUrl = "") {
+    try {
+      const tab = this.bridge.resolve?.(ref)?.tab;
+      if (tab) {
+        let host = "";
+        try {
+          const parsed = new URL(tab.url);
+          host = parsed.protocol === "file:" ? "本地文件" : parsed.hostname;
+        } catch {}
+        return {
+          label: tab.title || host || "浏览器标签页",
+          sublabel: [tab.browser, host].filter(Boolean).join(" · "),
+        };
+      }
+    } catch {}
+    return { label: fallbackUrl || "浏览器标签页", sublabel: "浏览器" };
+  }
+
+  async inspectLocator(locator) {
+    if (!locator) return {};
+    const out = {};
+    if (typeof locator.boundingBox === "function") {
+      try {
+        const rect = await locator.boundingBox({ timeout: 350 });
+        if (rect && rect.width > 0 && rect.height > 0) out.rect = rect;
+      } catch {}
+    }
+    if (typeof locator.evaluate === "function") {
+      try {
+        const info = await locator.evaluate(node => {
+          const name = (node.getAttribute?.("aria-label") || node.getAttribute?.("placeholder")
+            || node.getAttribute?.("title") || node.innerText || node.textContent || "").replace(/\s+/g, " ").trim().slice(0, 36);
+          const sensitive = node.localName === "input" && String(node.type || "").toLowerCase() === "password";
+          return { name, sensitive };
+        }, undefined, { timeout: 350 });
+        if (info?.name) out.targetName = info.name;
+        if (info?.sensitive) out.sensitive = true;
+      } catch {}
+    }
+    return out;
+  }
+
+  async withPage(ref, operation, signal, active = false, pageAccess, meta = {}) {
     checkpoint(signal);
-    const controller = active && this.bridge.cdp ? new AbortController() : undefined;
+    const controller = active && (this.bridge.cdp || this.activity) ? new AbortController() : undefined;
     const actionSignal = controller ? signal ? AbortSignal.any([signal, controller.signal]) : controller.signal : signal;
     if (controller) this.actions.set(ref, controller);
-    let activity;
+    const identity = this.tabIdentity(ref);
+    const initialAction = meta.action || (active ? "正在操作网页…" : "正在读取网页…");
+    const run = this.activity?.begin({
+      sessionId: meta.sessionId,
+      channel: "browser",
+      tool: meta.tool || (active ? "browser_act" : "browser_read"),
+      op: meta.op || (active ? "act" : "read"),
+      targetRef: ref,
+      targetLabel: identity.label,
+      targetSublabel: identity.sublabel,
+      action: initialAction,
+      detail: meta.detail || "",
+      stepTotal: meta.stepTotal,
+      focusable: true,
+    }, controller ? { onStop: () => {
+      if (controller.signal.aborted) return false;
+      controller.abort(new Error("Stopped from DoYourWeb status bar"));
+      return true;
+    } } : undefined);
+    let hud;
+    let status = "completed";
+    let finishSummary;
     try {
       const page = await this.bridge.page(ref);
       checkpoint(actionSignal);
       pageAccess?.assertUrl(page.url());
-      if (controller) activity = await browserActivity(this.bridge, ref).catch(() => {});
-      const result = await operation(page, actionSignal);
+      if (this.bridge.cdp && (active || this.activity)) {
+        hud = await browserActivity(this.bridge, ref, {
+          status: "running",
+          pattern: resolveMatrixPattern({ status: "running", op: meta.op || (active ? "act" : "read"), tool: meta.tool }),
+          targetLabel: identity.label,
+          action: initialAction,
+          detail: meta.detail || "",
+          hint: active ? "在 DSH 停止" : "在 DSH 查看",
+        }).catch(() => {});
+      }
+      this.bridge.notifyActivity?.(ref, {
+        active: true,
+        action: initialAction,
+        detail: meta.detail || "",
+        stoppable: !!controller,
+      });
+      const result = await operation(page, actionSignal, { hud, run });
       if (!active) pageAccess?.assertUrl(page.url());
+      if (result?.cancelled) { status = "cancelled"; finishSummary = "已停止操作"; }
+      else if (result?.failure) { status = "failed"; finishSummary = clip(result.failure.error || "操作未完成", 80); }
       return result;
+    } catch (error) {
+      status = actionSignal?.aborted ? "cancelled" : "failed";
+      finishSummary = status === "cancelled" ? "已停止操作" : clip(error?.message || "操作失败", 80);
+      throw error;
     } finally {
       if (controller) this.actions.delete(ref);
-      await activity?.close();
+      run?.finish(status, finishSummary);
+      this.bridge.notifyActivity?.(ref, { active: false });
+      await hud?.close();
       this.bridge.release?.(ref);
     }
   }
@@ -369,6 +457,9 @@ export class BrowserEngine {
   }
 
   async read(ref, options = {}, signal) {
+    const action = options.cursor ? "读取下一页快照"
+      : options.query ? `查找「${clip(options.query, 24)}」`
+        : options.selector ? "读取指定区域结构" : "读取页面结构";
     return this.serial(ref, () => this.withPage(ref, async page => {
       checkpoint(signal);
       const limit = Math.max(400, Math.min(8000, options.limit || this.snapshotChars));
@@ -390,7 +481,7 @@ export class BrowserEngine {
       const extra = { tab: ref, ...(this.receipts.has(ref) ? { lastAction: this.receipts.get(ref) } : {}) };
       if (state.queryOutcome) return boundedQueryResult(state, limit, extra);
       return boundedChunk(state, 0, limit, extra);
-    }, signal, false, options.pageAccess));
+    }, signal, false, options.pageAccess, { sessionId: options.sessionId, tool: "browser_read", action, detail: options.selector || options.query || "" }));
   }
 
   locator(page, step) {
@@ -403,7 +494,8 @@ export class BrowserEngine {
   }
 
   async act(ref, options, signal) {
-    return this.serial(ref, () => this.withPage(ref, async (page, actionSignal) => {
+    const firstStep = describeBrowserStep(options.steps?.[0]);
+    return this.serial(ref, () => this.withPage(ref, async (page, actionSignal, { hud, run } = {}) => {
       signal = actionSignal;
       checkpoint(signal);
       const state = this.getSnapshot(ref, options.snapshot);
@@ -482,6 +574,50 @@ export class BrowserEngine {
         try {
           checkpoint(signal);
           pageAccess?.assertUrl(page.url());
+          let target;
+          let destination;
+          let targetInfo = {};
+          let toInfo = {};
+          if (!["navigate", "back", "forward", "scroll"].includes(step.op)) {
+            target = this.locator(page, step);
+            if (hud || run) targetInfo = await this.inspectLocator(target);
+            if (step.op === "drag") {
+              destination = this.locator(page, { ref: step.toRef, selector: step.toSelector, frame: step.frame });
+              if (hud || run) toInfo = await this.inspectLocator(destination);
+            }
+          }
+          const stepDesc = describeBrowserStep(step, { targetName: targetInfo.targetName, toName: toInfo.targetName, sensitive: targetInfo.sensitive });
+          const stepNumber = index + 1;
+          const totalSteps = options.steps.length;
+          const stepProgress = totalSteps > 1 ? (stepNumber - 0.35) / totalSteps : undefined;
+          run?.step({ index: stepNumber, total: totalSteps, label: stepDesc.action, detail: stepDesc.detail, progress: stepProgress, op: stepDesc.op });
+          this.bridge.notifyActivity?.(ref, {
+            active: true,
+            action: stepDesc.action,
+            detail: stepDesc.detail,
+            stepIndex: stepNumber,
+            stepTotal: totalSteps,
+            ...(stepProgress !== undefined ? { progress: stepProgress } : {}),
+            stoppable: true,
+          });
+          if (hud) {
+            await hud.update({
+              status: "running",
+              pattern: resolveMatrixPattern({ status: "running", op: stepDesc.op, tool: "browser_act" }),
+              action: stepDesc.action,
+              detail: stepDesc.detail,
+              badge: stepDesc.badge,
+              stepIndex: stepNumber,
+              stepTotal: totalSteps,
+              ...(stepProgress !== undefined ? { progress: stepProgress } : {}),
+              rect: targetInfo.rect,
+              toRect: toInfo.rect,
+              clearCursor: !targetInfo.rect && !toInfo.rect,
+              cursorLabel: stepDesc.badge || "DSH",
+              ripple: ["click", "check", "select", "drop", "upload"].includes(step.op),
+              toast: step.op === "scroll" ? stepDesc.action : step.op === "press" ? stepDesc.badge : "",
+            });
+          }
           if (step.op === "navigate") {
             await invoke(() => page.goto(step.value, { waitUntil: "domcontentloaded", signal }));
           } else if (step.op === "back") await invoke(() => page.goBack({ waitUntil: "domcontentloaded", signal }));
@@ -489,10 +625,8 @@ export class BrowserEngine {
           else if (step.op === "scroll") {
             await invoke(() => page.mouse.wheel(0, step.amount || 600));
           } else {
-            const target = this.locator(page, step);
             if (step.op === "click") await invoke(() => target.click({ signal }));
             else if (step.op === "drag") {
-              const destination = this.locator(page, { ref: step.toRef, selector: step.toSelector, frame: step.frame });
               await invoke(() => target.dragTo(destination, { timeout: 8000, signal }));
             }
             else if (step.op === "drop") {
@@ -554,6 +688,7 @@ export class BrowserEngine {
             else throw new Error(`Unknown action: ${step.op}`);
           }
           completed.push({ index, op: step.op });
+          run?.finishStep("completed");
           checkpoint(signal);
           const after = await this.document(page);
           pageAccess?.assertUrl(after.url);
@@ -571,6 +706,7 @@ export class BrowserEngine {
           if (invoked && completed.at(-1)?.index !== index) uncertainStep = index;
           failure = { index, op: step.op, error: clip(error.message || error, 200),
             dispatch: sent ? "sent" : invoked ? "unknown" : "none", ...(phase ? { phase } : {}) };
+          run?.finishStep(cancelled ? "cancelled" : "failed", failure.error);
           break;
         } finally { this.bridge.off?.("commandSent", commandSent); }
       }
@@ -591,6 +727,8 @@ export class BrowserEngine {
       if (options.expect && !failure && completed.length === options.steps.length) {
         const expected = options.expect;
         const wait = { timeout: expected.timeout || 8000, signal };
+        run?.update({ action: `验证结果 (${expected.kind})`, progress: 0.92 });
+        await hud?.update({ status: "running", action: `验证页面结果 (${expected.kind})`, detail: expected.selector || expected.value || "", progress: 0.92, clearCursor: true });
         try {
           checkpoint(signal);
           pageAccess?.assertUrl(page.url());
@@ -616,6 +754,8 @@ export class BrowserEngine {
       if (options.observe === "summary") return boundAction(result, budget);
       try {
         pageAccess?.assertUrl(page.url());
+        run?.update({ action: "读取操作后页面状态", progress: 0.96 });
+        await hud?.update({ status: "running", action: "读取操作后页面状态", progress: 0.96, clearCursor: true });
         const next = await this.snapshot(ref, page, options.observation || {}, signal);
         pageAccess?.assertUrl(next.url);
         if (options.observe === "handle") {
@@ -632,11 +772,11 @@ export class BrowserEngine {
         receipt.readError = true;
         return boundAction({ ...result, ...(!pageAccess ? { url: clip(page.url(), 256) } : {}), readError: clip(error.message, 200) }, budget);
       }
-    }, signal, true, options.pageAccess));
+    }, signal, true, options.pageAccess, { sessionId: options.sessionId, tool: options.tool || "browser_act", action: firstStep.action, detail: firstStep.detail, stepTotal: options.steps?.length }));
   }
 
   upload(ref, options, signal) {
-    return this.act(ref, { snapshot: options.snapshot, observe: options.observe, observation: options.observation, expect: options.expect, pageAccess: options.pageAccess,
+    return this.act(ref, { snapshot: options.snapshot, observe: options.observe, observation: options.observation, expect: options.expect, pageAccess: options.pageAccess, sessionId: options.sessionId, tool: "browser_upload",
       steps: [{ op: "upload", ref: options.ref, selector: options.selector, frame: options.frame, files: options.files }] }, signal);
   }
 
@@ -653,20 +793,27 @@ export class BrowserEngine {
       if (options.action === "stop") capture.close();
       if (options.action === "clear") capture.clear();
       return { tab: ref, ...capture.result(options) };
-    }, signal, false, options.pageAccess));
+    }, signal, false, options.pageAccess, { sessionId: options.sessionId, tool: "browser_network_requests", action: `查看网络请求 (${options.action || "list"})` }));
   }
 
   async capture(ref, options = {}, signal) {
-    return this.serial(ref, () => this.withPage(ref, async page => {
+    return this.serial(ref, () => this.withPage(ref, async (page, _actionSignal, { hud } = {}) => {
       checkpoint(signal);
       await mkdir(this.artifactDir, { recursive: true });
       const output = path.join(this.artifactDir, `dsh-capture-${randomUUID()}.png`);
-      const bytes = await page.screenshot({ path: options.pageAccess ? undefined : output, fullPage: options.fullPage === true, animations: "disabled", signal });
+      // Hide visual HUD during capture so the saved screenshot stays unobstructed.
+      await hud?.setHidden(true);
+      let bytes;
+      try {
+        bytes = await page.screenshot({ path: options.pageAccess ? undefined : output, fullPage: options.fullPage === true, animations: "disabled", signal });
+      } finally {
+        await hud?.setHidden(false);
+      }
       options.pageAccess?.assertUrl(page.url());
       if (options.pageAccess) await writeFile(output, bytes);
       await this.captureStore?.record(output);
       checkpoint(signal);
       return { tab: ref, url: clip(page.url(), 512), path: output, mediaType: "image/png" };
-    }, signal, false, options.pageAccess));
+    }, signal, false, options.pageAccess, { sessionId: options.sessionId, tool: "browser_capture", action: options.fullPage ? "截取整页画面" : "截取当前页面画面" }));
   }
 }

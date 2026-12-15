@@ -60,14 +60,49 @@ test("network filters successful static assets but retains failures; clear remov
   capture.close();
 });
 
-test("diagnostic metadata redacts raw command failures and caps storage", () => {
-  const diagnostics = new Diagnostics({ capacity: 2, version: "0.1.7" });
-  for (let i = 0; i < 3; i++) diagnostics.record({ id: i, method: "Runtime.callFunctionOn", phase: "host_result",
-    error: new Error("timeout https://example.com/?token=secret cookie=secret input=secret"), extensionVersion: "0.1.7" });
+test("diagnostic metadata redacts raw command failures, tiers error/warn/info, and gates info behind recordInfo", () => {
+  const diagnostics = new Diagnostics({ capacity: 4, version: "0.3.0" });
+  assert.equal(diagnostics.state().recordInfo, false, "normal info logs are off by default");
+
+  // Normal info events are skipped by default and counted in droppedInfo.
+  diagnostics.record({ id: 1, method: "Page.navigate", phase: "host_send" });
+  diagnostics.record({ id: 1, method: "Page.navigate", phase: "host_response", elapsedMs: 120 });
+  assert.equal(diagnostics.state().events.length, 0);
+  assert.equal(diagnostics.state().summary.droppedInfo, 2);
+
+  // Warnings (decorate_failed / slow command) and errors are always captured when enabled.
+  diagnostics.record({ id: 2, method: "annotations.attach", phase: "decorate_failed", error: "xml doc" });
+  diagnostics.record({ id: 3, method: "Runtime.callFunctionOn", phase: "host_response", elapsedMs: 3600 });
+  diagnostics.record({ id: 4, method: "Runtime.callFunctionOn", phase: "host_result",
+    error: new Error("timeout https://example.com/?token=secret cookie=secret input=secret"), extensionVersion: "0.3.0" });
+
   const state = diagnostics.state();
-  assert.equal(state.events.length, 2); assert.equal(state.events[0].code, "TIMEOUT");
+  assert.equal(state.events.length, 3);
+  assert.equal(state.events[0].level, "warn");
+  assert.equal(state.events[1].level, "warn");
+  assert.equal(state.events[1].code, "SLOW_COMMAND");
+  assert.equal(state.events[2].level, "error");
+  assert.equal(state.events[2].code, "TIMEOUT");
+  assert.equal(state.summary.error, 1);
+  assert.equal(state.summary.warn, 2);
+  assert.equal(state.summary.info, 0);
+  assert.equal(state.summary.byCode.TIMEOUT, 1);
+  assert.equal(state.summary.byCode.SLOW_COMMAND, 1);
   assert.equal(JSON.stringify(state).includes("secret"), false);
-  diagnostics.state({ enabled: false }); diagnostics.record({ method: "Network.enable" });
-  assert.equal(diagnostics.state().events.length, 2);
+
+  // Turning recordInfo on allows normal info events through.
+  diagnostics.state({ recordInfo: true });
+  diagnostics.record({ id: 5, method: "Network.enable", phase: "host_send" });
+  assert.equal(diagnostics.state().events.length, 4);
+  assert.equal(diagnostics.state().events.at(-1).level, "info");
+  assert.equal(diagnostics.state().summary.info, 1);
+
+  // Capacity cap still bounds storage; disabling stops all recording.
+  diagnostics.record({ id: 6, method: "Runtime.evaluate", phase: "host_send" });
+  assert.equal(diagnostics.state().events.length, 4);
+  diagnostics.state({ enabled: false });
+  diagnostics.record({ id: 7, method: "Network.enable", phase: "timeout", error: "timeout" });
+  assert.equal(diagnostics.state().events.length, 4);
   assert.equal(diagnostics.state({ clear: true }).events.length, 0);
+  assert.equal(diagnostics.state().summary.droppedInfo, 0);
 });
