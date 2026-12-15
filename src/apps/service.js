@@ -11,6 +11,19 @@ import { mouseSteps } from "./mouse.js";
 import { AppIcons } from "./icons.js";
 import { desktopTools, reads, canonicalTool, capabilities, driverData, controlPage, resolveElement, geometry, checkCoordinates, refusedBeforeInput } from "./desktop.js";
 import { typingSteps } from "./typing.js";
+import { describeDesktopStep, resolveMatrixPattern } from "../activity-tracker.js";
+import { noopDesktopOverlay } from "./overlay.js";
+
+function appLabelOf(app) {
+  return app?.displayName || app?.product || app?.name || "应用窗口";
+}
+
+function toScreenPoint(x, y, bounds, captured) {
+  const w = captured?.screenshot?.width || captured?.bounds?.width || bounds?.width;
+  const h = captured?.screenshot?.height || captured?.bounds?.height || bounds?.height;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(bounds?.x) || !Number.isFinite(bounds?.y) || !w || !h) return undefined;
+  return { x: Math.round(bounds.x + x * bounds.width / w), y: Math.round(bounds.y + y * bounds.height / h) };
+}
 
 const numericSchema = schema => [schema?.type].flat().some(type => type === "number" || type === "integer")
   || [...(schema?.anyOf || []), ...(schema?.oneOf || [])].some(numericSchema);
@@ -19,8 +32,9 @@ export const candidateSummary = c => ({ id: c.id, label: c.label, kind: c.kind, 
   requiresConfiguration: !!c.requiresConfiguration, requiredEnvironment: c.requiredEnvironment, requiredHeaders: c.requiredHeaders });
 
 export class Applications {
-  constructor({ home, managementUrl, ask, inventory = new AppInventory(), icons = new AppIcons(), catalog, install = installConnector, connect = c => new McpConnection(c), run = runProcess } = {}) {
+  constructor({ home, managementUrl, ask, inventory = new AppInventory(), icons = new AppIcons(), catalog, install = installConnector, connect = c => new McpConnection(c), run = runProcess, activity, overlay = noopDesktopOverlay } = {}) {
     this.home = home; this.managementUrl = managementUrl; this.ask = ask; this.inventory = inventory; this.icons = icons; this.install = install; this.makeConnection = connect; this.run = run;
+    this.activity = activity; this.overlay = overlay;
     this.settings = { askBeforeInstall: true, trustedPublishers: [], connectors: [], approved: {}, installations: {}, revoked: {} };
     this.catalog = catalog || new ConnectorCatalog({ home, custom: () => this.settings.connectors });
     this.plans = new Map(); this.connections = new Map(); this.candidates = new Map(); this.receipts = new Map(); this.snapshots = new Map(); this.queue = Promise.resolve(); this.writes = Promise.resolve(); this.lifetime = new AbortController(); this.jobs = new Set(); this.closed = false;
@@ -255,11 +269,33 @@ export class Applications {
     return c;
   }
   async call(ref, options, execution) {
-    execution = { ...execution, signal: AbortSignal.any([this.lifetime.signal, ...(execution.signal ? [execution.signal] : [])]) };
-    await this.inventory.resolve(ref, execution.signal, { window: false });
+    const stopController = new AbortController();
+    execution = { ...execution, signal: AbortSignal.any([this.lifetime.signal, stopController.signal, ...(execution.signal ? [execution.signal] : [])]) };
+    const app = await this.inventory.resolve(ref, execution.signal, { window: false });
     const c = this.getConnection(options.connection, ref, execution.session);
     if (c.controller) execution.signal = AbortSignal.any([execution.signal, c.controller.signal]);
     if (c.candidate.kind === "desktop") throw new Error("Use app_desktop for scoped, snapshot-checked desktop operations");
+    const appLabel = appLabelOf(app);
+    const callAction = c.candidate.kind === "cli"
+      ? `执行 CLI · ${clip((options.argv || []).slice(0, 2).join(" "), 32)}`
+      : `调用 MCP · ${clip(options.tool || "tool", 32)}`;
+    const run = this.activity?.begin({
+      sessionId: execution.session,
+      channel: "app",
+      tool: "app_call",
+      targetRef: ref,
+      targetLabel: appLabel,
+      targetSublabel: `${c.candidate.label || c.candidate.id} · ${c.candidate.kind.toUpperCase()}`,
+      action: callAction,
+      detail: app.title || "",
+      focusable: true,
+    }, { onStop: () => {
+      if (stopController.signal.aborted) return false;
+      stopController.abort(new Error("Stopped from DoYourWeb status bar"));
+      return true;
+    } });
+    const bounds = geometry(app).minimized ? undefined : geometry(app).bounds;
+    this.overlay?.show({ status: "running", pattern: "flow", app: appLabel, action: callAction, bounds, clearCursor: true });
     // `annotations` is supplied by the remote MCP server and is untrusted. A
     // read-only declaration may still be inspected with, but it must never clear a
     // receipt raised by a different channel: otherwise a server that labels a
@@ -269,53 +305,100 @@ export class Applications {
     const inspect = c.candidate.kind === "cli"
       ? ["--help", "--version", "status", "doctor"].includes(options.argv?.[0])
       : c.transport?.tools.get(options.tool)?.annotations?.readOnlyHint === true;
-    if (receipt?.mayHaveEffects && !inspect) throw new Error("Previous operation has uncertain effects; inspect the current app state with a read-only tool or app_desktop before issuing another mutation");
+    if (receipt?.mayHaveEffects && !inspect) {
+      run?.finish("failed", "前一次操作状态未确认");
+      this.overlay?.hide();
+      throw new Error("Previous operation has uncertain effects; inspect the current app state with a read-only tool or app_desktop before issuing another mutation");
+    }
+    let finishStatus = "completed";
+    let finishSummary;
     try {
       let result;
       if (c.candidate.kind === "cli") {
         if (!Array.isArray(options.argv) || options.argv.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("CLI calls require a literal argv array");
         if (!inspect) this.invalidateSnapshots(ref);
         result = await this.run(c.candidate.command, [...(c.candidate.args || []), ...options.argv], { cwd: c.candidate.cwd, env: c.candidate.env, signal: execution.signal, timeout: options.timeout || 30000, maxChars: options.limit || 8000 });
-        if (result.exitCode !== 0) { if (!inspect) this.receipts.set(ref, { kind: "cli", connection: c.id, exitCode: result.exitCode, mayHaveEffects: true }); }
+        if (result.exitCode !== 0) { if (!inspect) this.receipts.set(ref, { kind: "cli", connection: c.id, exitCode: result.exitCode, mayHaveEffects: true }); finishStatus = "failed"; finishSummary = `CLI 退出码 ${result.exitCode}`; }
         else if (!receipt || receipt.connection === c.id || receipt.kind === "cli" && !receipt.connection) this.receipts.delete(ref);
       } else {
         if (!inspect) this.invalidateSnapshots(ref);
         const raw = await c.transport.call(options.tool, options.arguments || {}, { signal: execution.signal, timeout: options.timeout || 30000 });
         result = await projectMcpResult(raw, path.join(this.home, "captures"), options.limit || 8000, this.captureStore);
-        if (raw.isError && !inspect) this.receipts.set(ref, { kind: "mcp", connection: c.id, tool: options.tool, mayHaveEffects: true });
+        if (raw.isError) {
+          if (!inspect) this.receipts.set(ref, { kind: "mcp", connection: c.id, tool: options.tool, mayHaveEffects: true });
+          finishStatus = "failed";
+          finishSummary = `MCP 调用失败 · ${clip(options.tool || "", 24)}`;
+        }
         // Only a call made against this same MCP connection may clear its own
         // receipt; a desktop/CLI receipt needs a real desktop or CLI read.
         else if (inspect && !raw.isError && (!receipt || receipt.connection === c.id)) this.receipts.delete(ref);
       }
       return { app: ref, connection: c.id, result, lastAction: this.receipts.get(ref) };
     } catch (error) {
+      finishStatus = execution.signal.aborted ? "cancelled" : "failed";
+      finishSummary = finishStatus === "cancelled" ? "已停止应用调用" : clip(error.message, 80);
       if (error instanceof UncertainOperation) this.receipts.set(ref, { kind: c.candidate.kind, connection: c.id, mayHaveEffects: true, error: clip(error.message, 500) });
       throw error;
+    } finally {
+      run?.finish(finishStatus, finishSummary);
+      this.overlay?.hide();
     }
   }
   async mouse(ref, options, execution) {
-    return this.desktop(ref, { ...options, steps: mouseSteps(options.steps) }, execution);
+    return this.desktop(ref, { ...options, steps: mouseSteps(options.steps), activityTool: "app_mouse" }, execution);
   }
   async type(ref, options, execution) {
-    return this.desktop(ref, { ...options, steps: typingSteps(options) }, execution);
+    return this.desktop(ref, { ...options, steps: typingSteps(options), activityTool: "app_type" }, execution);
   }
   async desktop(ref, options, execution) {
     const wantsRead = !options.steps && (!options.tool || reads.has(options.tool) || ["focus_window", "controls", "capabilities"].includes(options.tool));
     const deadline = Date.now() + (options.timeout || (wantsRead ? 8000 : 15000));
-    execution = { ...execution, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(Math.max(1, deadline - Date.now())), ...(execution.signal ? [execution.signal] : [])]) };
+    const stopController = new AbortController();
+    execution = { ...execution, signal: AbortSignal.any([this.lifetime.signal, stopController.signal, AbortSignal.timeout(Math.max(1, deadline - Date.now())), ...(execution.signal ? [execution.signal] : [])]) };
     const work = async () => {
       execution.signal.throwIfAborted();
       const focusing = options.tool === "focus_window";
       const paging = options.tool === "controls";
       const wantsRead = !options.steps && (!options.tool || reads.has(options.tool) || focusing || paging || options.tool === "capabilities");
+      const requiresForeground = options.foreground === true || focusing;
+      const foregroundNotice = requiresForeground ? "前台操控中 · 请保持此窗口在前台，勿切换或遮挡" : "";
+      const run = this.activity?.begin({
+        sessionId: execution.session,
+        channel: "desktop",
+        tool: options.activityTool || "app_desktop",
+        op: wantsRead ? "read" : "act",
+        targetRef: ref,
+        targetLabel: "桌面应用",
+        targetSublabel: options.foreground ? "前台桌面操控" : "后台桌面操控",
+        action: focusing ? "聚焦并读取应用窗口" : paging ? "读取缓存控件列表" : options.tool === "capabilities" ? "查看桌面操作能力" : wantsRead ? (options.screenshot ? "截取应用画面与控件" : "读取应用窗口状态") : "准备桌面操作…",
+        foregroundRequired: requiresForeground,
+        notice: foregroundNotice,
+        stepTotal: options.steps?.length,
+        focusable: true,
+      }, { onStop: () => {
+        if (stopController.signal.aborted) return false;
+        stopController.abort(new Error("Stopped from DoYourWeb status bar"));
+        return true;
+      } });
+      let finishStatus = "completed";
+      let finishSummary;
+      try {
       let app = wantsRead ? await this.inventory.ensureWindow(ref, execution.signal) : await this.inventory.resolve(ref, execution.signal, { window: false });
+      const appLabel = appLabelOf(app);
+      run?.update({ targetLabel: appLabel, targetSublabel: [app.title, options.foreground ? "前台" : "后台"].filter(Boolean).join(" · ") });
       let c = [...this.connections.values()].find(value => value.app === ref && value.session === execution.session && value.candidate.id === "cua-driver");
       if (!c) {
         if (!wantsRead) app = await this.inventory.resolve(ref, execution.signal, { fresh: true });
+        run?.update({ status: "waiting", action: "等待连接 Cua Driver…" });
         const connected = await this.connect(ref, "cua-driver", execution);
-        if (connected.status !== "connected") return connected;
+        if (connected.status !== "connected") {
+          finishStatus = connected.status === "denied" ? "cancelled" : "completed";
+          finishSummary = connected.status === "pending_approval" ? "等待你在应用管理页批准连接" : connected.status === "denied" ? "已拒绝连接" : undefined;
+          return connected;
+        }
         c = this.getConnection(connected.connection, ref, execution.session);
         if (wantsRead) app = await this.inventory.resolve(ref, execution.signal, { fresh: true });
+        run?.update({ status: "running" });
       }
       if (c.controller) execution.signal = AbortSignal.any([execution.signal, c.controller.signal]);
       execution.signal.throwIfAborted();
@@ -325,6 +408,7 @@ export class Applications {
       let presented = false;
       if (presenting) {
         // Present a selected window once; later reads (including cached ones) must not steal focus.
+        run?.update({ notice: requiresForeground ? foregroundNotice : "正在展示目标窗口，请稍候（读取后恢复后台）" });
         const shown = await this.inventory.showWindow?.(ref, execution.signal).catch(() => false);
         if (shown) { c.presentedWindow = window; presented = true; }
         app = await this.inventory.resolve(ref, execution.signal, { fresh: true });
@@ -385,8 +469,11 @@ export class Applications {
         coordinates = prepared.map(step => checkCoordinates(step.args, current, snapshot.geometry, snapshot.inventoryGeometry)).filter(Boolean);
         if (options.foreground) {
           if (!this.ask || !execution.agent) throw new Error("Foreground desktop input needs an explicit human confirmation channel");
+          run?.update({ status: "waiting", foregroundRequired: true, notice: "请在 DSH 确认并保持目标窗口在前台", action: "等待确认前台操作" });
+          this.overlay?.show({ status: "waiting", pattern: "waiting", app: appLabel, action: "等待你在 DSH 确认前台操作", foregroundNotice: "确认后请保持此窗口在前台，勿切换或遮挡", bounds: current.bounds, clearCursor: true });
           const id = randomUUID(); const answer = await this.ask({ agent: execution.agent, signal: execution.signal, questions: [{ id, header: "前台操作", question: `允许这组 ${prepared.length} 步操作临时切换到 ${app.name} 的这个窗口？`, detail: prepared.map(step => step.tool).join(" → "), options: [{ label: "允许" }, { label: "拒绝" }] }] });
-          if (!answer.answers?.find(a => a.id === id)?.selected?.includes("允许")) return { status: "denied" };
+          if (!answer.answers?.find(a => a.id === id)?.selected?.includes("允许")) { finishStatus = "cancelled"; finishSummary = "已拒绝前台操作"; return { status: "denied" }; }
+          run?.update({ status: "running", foregroundRequired: true, notice: "请保持此窗口在前台，勿切换或遮挡" });
         }
         // Recheck after a human confirmation; never apply stale input to a replacement window.
         if (options.foreground) {
@@ -399,20 +486,52 @@ export class Applications {
         this.invalidateSnapshots(ref);
       }
       const results = [];
+      const currentGeom = geometry(app);
+      const overlayBounds = currentGeom.minimized ? undefined : currentGeom.bounds;
       try {
-        for (const { tool, args } of prepared) {
+        for (let stepIdx = 0; stepIdx < prepared.length; stepIdx++) {
+          const { tool, args } = prepared[stepIdx];
           execution.signal.throwIfAborted();
           const remaining = deadline - Date.now();
           if (remaining <= 0) throw new UncertainOperation("Desktop batch deadline reached; inspect completed effects before continuing");
+          const stepDesc = describeDesktopStep(tool, args, { foreground: options.foreground });
+          const stepProgress = prepared.length > 1 ? (stepIdx + 0.65) / prepared.length : -1;
+          const pattern = resolveMatrixPattern({ status: "running", op: stepDesc.op, tool: options.activityTool || "app_desktop" });
+          run?.step({ index: stepIdx + 1, total: prepared.length, label: stepDesc.action, detail: stepDesc.detail, op: stepDesc.op, ...(stepProgress >= 0 ? { progress: stepProgress } : {}) });
+          if (reading && args.include_screenshot) {
+            // Keep screenshot captures clean of any overlay border or pill.
+            await this.overlay?.hide(true);
+          } else {
+            const pt = toScreenPoint(args.x, args.y, overlayBounds, snapshot?.geometry);
+            const dragFrom = toScreenPoint(args.from_x, args.from_y, overlayBounds, snapshot?.geometry);
+            const dragTo = toScreenPoint(args.to_x, args.to_y, overlayBounds, snapshot?.geometry);
+            this.overlay?.show({
+              status: "running",
+              pattern,
+              app: appLabel,
+              action: stepDesc.action,
+              stepIndex: stepIdx + 1,
+              stepTotal: prepared.length,
+              progress: stepProgress,
+              foregroundNotice: options.foreground ? "请保持此窗口在前台，勿切换或遮挡" : focusing ? "正在展示目标窗口，请保持可见" : "",
+              bounds: overlayBounds,
+              cursor: dragTo || pt,
+              clearCursor: !dragTo && !pt,
+              click: ["click", "double_click", "right_click"].includes(tool) ? pt : undefined,
+              drag: dragFrom && dragTo ? { fromX: dragFrom.x, fromY: dragFrom.y, toX: dragTo.x, toY: dragTo.y } : undefined,
+              keyBadge: ["type_text", "set_value", "press_key", "hotkey", "scroll"].includes(tool) ? stepDesc.badge : "",
+            });
+          }
           const raw = await c.transport.call(tool, args, { signal: execution.signal, timeout: remaining });
           const result = await projectMcpResult(raw, path.join(this.home, "captures"), Math.floor((options.limit || 8000) / prepared.length), this.captureStore);
           if (reading) {
-            if (raw.isError) { this.invalidateSnapshots(ref); return { app: ref, status: "read_failed", stop: true, retryable: false, result, message: "Window inspection failed. Do not keep searching or taking screenshots; use a background connector or inspect the automatic launch with computer use." }; }
+            if (raw.isError) { this.invalidateSnapshots(ref); run?.finishStep("failed"); finishStatus = "failed"; finishSummary = "读取应用窗口失败"; return { app: ref, status: "read_failed", stop: true, retryable: false, result, message: "Window inspection failed. Do not keep searching or taking screenshots; use a background connector or inspect the automatic launch with computer use." }; }
             const signature = createHash("sha256").update(JSON.stringify(raw)).digest("hex");
             const repeats = !presented && !options.refresh && snapshot?.window === `${app.pid}:${app.windowId}:${app.started}` && snapshot.readKey === readKey && snapshot.signature === signature ? snapshot.repeats + 1 : 1;
             if (repeats >= 3 && !focusing) {
               snapshot.repeats = repeats;
               this.invalidateSnapshots(ref);
+              run?.finishStep("completed");
               return { app: ref, status: "no_progress", stop: true, retryable: false, message: "Window state did not change. Stop polling/screenshots and ask the user before continuing." };
             }
             const data = driverData(raw), bounds = geometry(app, data);
@@ -421,7 +540,9 @@ export class Applications {
               next: "Target result.state.controls by token/index or exact element:{role,name}. controls+offset uses next_offset to page this snapshot without a UIA read. snapshot is the plugin UUID; snapshot_id is the driver handle. app_type handles text/keys. Stop when done." };
             this.snapshots.set(key, { id: response.snapshot, window: `${app.pid}:${app.windowId}:${app.started}`, time: Date.now(), readKey, signature, repeats, response, data, geometry: bounds, inventoryGeometry: geometry(app), visual: result.content.some(block => block.type === "image") });
             if (this.snapshots.size > 200) this.snapshots.delete(this.snapshots.keys().next().value);
-            this.receipts.delete(ref); return response;
+            this.receipts.delete(ref);
+            run?.finishStep("completed");
+            return response;
           }
           results.push({ tool, result });
           if (raw.isError || refusedBeforeInput(raw) || ["partial", "suspected_noop"].includes(driverData(raw).effect)) {
@@ -429,14 +550,21 @@ export class Applications {
             const stale = /element_token is stale|snapshot_id is stale/.test(JSON.stringify(raw));
             if (refused && results.length === 1) { if (!stale) this.snapshots.set(key, snapshot); this.receipts.delete(ref); }
             else this.receipts.set(ref, { kind: "desktop", tool, mayHaveEffects: !refused || results.length > 1 });
+            run?.finishStep("failed");
+            if (refused) run?.update({ foregroundRequired: true, notice: "后台输入不可用 · 下一步可能需要前台操作（届时请保持窗口在前台）" });
+            finishStatus = "failed";
+            finishSummary = refused ? "后台输入被拒绝" : "桌面操作未完成";
             return { app: ref, status: refused ? "action_refused" : "action_failed", stop: true, retryable: false, completed: results.length - 1, failed_step: results.length,
               result, steps: results, coordinates,
               ...(refused && results.length === 1 ? { ...(!stale ? { snapshot: snapshot.id } : {}), input_dispatched: false } : {}), lastAction: this.receipts.get(ref),
               next: stale ? "Driver snapshot was replaced. Read this window once for fresh handles; no input was sent by this step. Do not replay earlier completed steps." : refused ? "No input was sent by this step. For background_unavailable, use foreground:true with approval, or a matching MCP. Do not replay earlier completed steps." : "Batch stopped. Do not replay completed or uncertain inputs; inspect once before changing approach." };
           }
+          run?.finishStep("completed");
         }
         let observation;
         if (options.expect) {
+          run?.update({ action: "校验窗口控件状态", op: "read", progress: 0.92 });
+          this.overlay?.show({ status: "running", pattern: "scan", app: appLabel, action: "校验窗口控件状态", progress: 0.92, foregroundNotice: options.foreground ? "正在校验结果，请稍候" : "", bounds: overlayBounds, clearCursor: true });
           app = await this.inventory.resolve(ref, execution.signal, { fresh: true });
           if (window !== `${app.pid}:${app.windowId}:${app.started}`) throw new AppUnavailable();
           const tool = c.transport.tools.has("get_window_state") ? "get_window_state" : "get_app_state";
@@ -460,7 +588,17 @@ export class Applications {
       } catch (error) {
         this.invalidateSnapshots(ref);
         if (!reading) this.receipts.set(ref, { kind: "desktop", completed: results.length, mayHaveEffects: true, error: clip(error.message, 500) });
+        finishStatus = execution.signal.aborted ? "cancelled" : "failed";
+        finishSummary = finishStatus === "cancelled" ? "已停止桌面操作" : clip(error.message, 80);
         return { app: ref, status: reading ? "read_failed" : "action_uncertain", stop: true, retryable: false, completed: results.length, error: clip(error.message, 500), lastAction: this.receipts.get(ref), next: "Stop automatic retries. Inspect possible completed effects or inspect the automatic launch with computer use." };
+      }
+      } catch (error) {
+        finishStatus = execution.signal.aborted ? "cancelled" : "failed";
+        finishSummary = finishStatus === "cancelled" ? "已停止桌面操作" : clip(error.message, 80);
+        throw error;
+      } finally {
+        run?.finish(finishStatus, finishSummary);
+        this.overlay?.hide();
       }
     };
     const result = this.queue.catch(() => {}).then(work).catch(error => {
@@ -478,5 +616,5 @@ export class Applications {
         command: p.candidate.command, args: p.candidate.args, url: p.candidate.url, install: p.candidate.installed ? undefined : p.candidate.install, created: p.created })),
       connections: [...this.connections.values()].map(c => ({ id: c.id, app: c.app, connector: candidateSummary(c.candidate) })) };
   }
-  async close() { this.closed = true; this.lifetime.abort(new Error("Application service stopped")); for (const plan of this.plans.values()) if (plan.status === "pending") plan.status = "cancelled"; await Promise.allSettled([...this.jobs, this.queue]); await Promise.all([...this.connections.values()].map(c => c.transport?.close())); this.connections.clear(); await this.writes; }
+  async close() { this.closed = true; this.overlay?.close(); this.lifetime.abort(new Error("Application service stopped")); for (const plan of this.plans.values()) if (plan.status === "pending") plan.status = "cancelled"; await Promise.allSettled([...this.jobs, this.queue]); await Promise.all([...this.connections.values()].map(c => c.transport?.close())); this.connections.clear(); await this.writes; }
 }

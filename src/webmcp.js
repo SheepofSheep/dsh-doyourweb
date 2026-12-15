@@ -74,7 +74,7 @@ export class WebMCP {
     if (options.mode === "dom" || options.cursor || this.engine.receipts.get(ref)?.mayHaveLateEffects) {
       return this.engine.read(ref, options, signal);
     }
-    const catalog = await this.list(ref, { limit: options.limit || this.engine.snapshotChars, pageAccess: options.pageAccess }, signal);
+    const catalog = await this.list(ref, { limit: options.limit || this.engine.snapshotChars, pageAccess: options.pageAccess, sessionId: options.sessionId }, signal);
     if (catalog.omitted > 0 || catalog.tools.some(tool => tool.available && !tool.annotations?.consequentialHint)) {
       return catalog;
     }
@@ -141,11 +141,12 @@ export class WebMCP {
         await dispose(handle);
         throw error;
       }
-    }, signal, false, options.pageAccess));
+    }, signal, false, options.pageAccess, { sessionId: options.sessionId, tool: "browser_webmcp_list", action: options.query ? `查找页面工具 · ${clip(options.query, 24)}` : "检测页面 WebMCP 工具" }));
   }
 
   async call(ref, options, signal) {
-    return this.engine.serial(ref, () => this.engine.withPage(ref, async page => {
+    return this.engine.serial(ref, () => this.engine.withPage(ref, async (page, actionSignal) => {
+      signal = actionSignal;
       signal?.throwIfAborted();
       const state = this.catalogs.get(ref);
       if (!state || state.consumed || state.catalog !== options.catalog) throw new Error("WebMCP catalog is missing or expired; call browser_webmcp_list again");
@@ -220,6 +221,6 @@ export class WebMCP {
       } finally {
         if (state.consumed) await this.drop(ref);
       }
-    }, signal, false, options.pageAccess));
+    }, signal, true, options.pageAccess, { sessionId: options.sessionId, tool: "browser_webmcp_call", action: `调用页面工具 · ${clip(options.name || "", 32)}` }));
   }
 }

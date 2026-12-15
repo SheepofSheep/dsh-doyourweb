@@ -111,7 +111,7 @@ export class BrowserBridge extends EventEmitter {
     // A permanent listener keeps a late server error from becoming an uncaught
     // exception; the bridge stays usable and the failure is visible in diagnostics.
     this.server.on("error", error => {
-      this.diagnostics.record({ method: "bridge", phase: "server_error", error: error.message });
+      this.diagnostics.record({ level: "error", source: "bridge", method: "bridge", phase: "server_error", error: error.message });
     });
     this.port = this.server.address().port;
     this.url = `http://127.0.0.1:${this.port}/setup`;
@@ -372,6 +372,9 @@ export class BrowserBridge extends EventEmitter {
           profile.windows = new Set(Array.isArray(info.windows) ? info.windows.filter(window => Number.isSafeInteger(window?.id) && window.id >= 0).map(window => window.id) : []);
           profile.compatibilityWarning = profile.protocolRevision !== bridgeProtocolRevision ? "扩展的协议修订不同或扩展较旧，请同步更新。"
             : profile.extensionVersion !== this.diagnostics.version ? "主机与扩展版本不同，请同步更新。" : "";
+          if (profile.compatibilityWarning) {
+            this.diagnostics.record({ level: "warn", source: "bridge", method: "extension.hello", phase: "compatibility_warning", extensionVersion: profile.extensionVersion });
+          }
           profile.tabs = new Map(info.tabs.filter(tab => Number.isSafeInteger(tab.id) && !tab.incognito && canControl(tab.url))
             .map(tab => [tab.id, { ...tab, ref: tabRef(profile.id, tab.id), browser: profile.browser,
               favicon: typeof tab.favicon === "string" && tab.favicon.length <= 12000
@@ -398,14 +401,14 @@ export class BrowserBridge extends EventEmitter {
         } else if (data.method === "dsh.diagnostic" && profile) {
           const pending = this.pending.get(data.params?.id);
           if (pending?.ws === ws && ["extension_receive", "api_settle", "extension_response"].includes(data.params.phase)) {
-            this.diagnostics.record({ id: data.params.id, method: pending.method, phase: data.params.phase,
+            this.diagnostics.record({ level: "info", source: "bridge", id: data.params.id, method: pending.method, phase: data.params.phase,
               elapsedMs: Date.now() - pending.started, extensionVersion: data.params.version });
           }
         } else if (data.id && this.pending.has(data.id)) {
           const pending = this.pending.get(data.id);
           if (pending.ws !== ws) throw new Error("Wrong connection for response");
           this.pending.delete(data.id); clearTimeout(pending.timer);
-          this.diagnostics.record({ id: data.id, method: pending.method, phase: "host_response",
+          this.diagnostics.record({ source: "bridge", id: data.id, method: pending.method, phase: "host_response",
             elapsedMs: Date.now() - pending.started, error: data.error });
           data.error ? pending.reject(new Error(data.error)) : pending.resolve(data.result);
         } else if (profile && data.method === "chrome.debugger.onEvent") {
@@ -422,7 +425,7 @@ export class BrowserBridge extends EventEmitter {
       } catch (error) {
         // Keep the connection: one malformed or failing message must not end the
         // user's browser session. Record it so the failure is still diagnosable.
-        this.diagnostics.record({ method: "extension_message", phase: "handler_error", error: error?.message || String(error) });
+        this.diagnostics.record({ level: "error", source: "bridge", method: "extension_message", phase: "handler_error", error: error?.message || String(error) });
       }
     });
     ws.on("close", () => {
@@ -432,7 +435,7 @@ export class BrowserBridge extends EventEmitter {
       }
       for (const [id, pending] of this.pending) {
         if (pending.ws === ws) {
-          this.diagnostics.record({ id, method: pending.method, phase: "disconnect", elapsedMs: Date.now() - pending.started, error: "disconnected" });
+          this.diagnostics.record({ level: "error", source: "bridge", id, method: pending.method, phase: "disconnect", elapsedMs: Date.now() - pending.started, error: "disconnected" });
           this.pending.delete(id); clearTimeout(pending.timer); pending.reject(new Error("Browser extension disconnected"));
         }
       }
@@ -445,21 +448,22 @@ export class BrowserBridge extends EventEmitter {
     const id = ++this.sequence;
     const started = Date.now();
     const command = method === "chrome.debugger.sendCommand" ? params[1] : method;
-    this.diagnostics.record({ id, method: command, phase: "host_send" });
+    this.diagnostics.record({ level: "info", source: "bridge", id, method: command, phase: "host_send" });
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        this.diagnostics.record({ id, method: command, phase: "timeout", elapsedMs: Date.now() - started, error: "timeout" });
+        this.diagnostics.record({ level: "error", source: "bridge", id, method: command, phase: "timeout", elapsedMs: Date.now() - started, error: "timeout" });
         reject(new Error(`Browser command timed out: ${command} (request ${id})`));
       }, 15000);
       this.pending.set(id, { resolve, reject, timer, ws: profile.ws, method: command, started });
-      try { profile.ws.send(JSON.stringify({ id, method, params, diagnostics: this.diagnostics.enabled })); }
+      try { profile.ws.send(JSON.stringify({ id, method, params, diagnostics: this.diagnostics.enabled && this.diagnostics.recordInfo })); }
       catch (error) {
         // A send that throws delivers nothing, so the entry must not stay pending:
         // its 15 s timer would later record a TIMEOUT for a command that was never
         // dispatched, and the caller would be rejected twice.
         this.pending.delete(id);
         clearTimeout(timer);
+        this.diagnostics.record({ level: "error", source: "bridge", id, method: command, phase: "send_failed", elapsedMs: Date.now() - started, error });
         reject(error);
         return;
       }
@@ -501,6 +505,14 @@ export class BrowserBridge extends EventEmitter {
     return { profile, tab, tabId };
   }
 
+  notifyActivity(ref, state = {}) {
+    try {
+      const { profile, tabId } = this.resolve(ref);
+      if (profile.ws.readyState !== WebSocket.OPEN) return;
+      profile.ws.send(JSON.stringify({ method: "dsh.activity.state", params: { tabId, ...state } }));
+    } catch {}
+  }
+
   async page(ref) {
     await this.detachments.get(ref);
     const { profile, tab, tabId } = this.resolve(ref);
@@ -512,7 +524,7 @@ export class BrowserBridge extends EventEmitter {
     const relay = { pathname, ref, profile, tabId, model };
     this.relays.set(pathname, relay);
     const connectionId = `connect-${++this.sequence}`, started = Date.now();
-    this.diagnostics.record({ id: connectionId, method: "connectOverCDP", phase: "connect_start" });
+    this.diagnostics.record({ level: "info", source: "bridge", id: connectionId, method: "connectOverCDP", phase: "connect_start" });
     relay.ready = chromium.connectOverCDP(`ws://127.0.0.1:${this.port}${pathname}`, {
       // The paired extension and this host share the local filesystem. Without
       // isLocal, Playwright converts upload paths into base64 payloads.
@@ -529,11 +541,11 @@ export class BrowserBridge extends EventEmitter {
       // An XML/SVG document has no HTMLElement documentElement, so injection throws;
       // letting that propagate would make every browser_read on that tab fail forever.
       try { await this.decoratePage?.(ref, page); }
-      catch (error) { this.diagnostics.record({ method: "annotations.attach", phase: "decorate_failed", error: error?.message || String(error) }); }
-      this.diagnostics.record({ id: connectionId, method: "connectOverCDP", phase: "connect_ready", elapsedMs: Date.now() - started });
+      catch (error) { this.diagnostics.record({ level: "warn", source: "browser", method: "annotations.attach", phase: "decorate_failed", error: error?.message || String(error) }); }
+      this.diagnostics.record({ source: "bridge", id: connectionId, method: "connectOverCDP", phase: "connect_ready", elapsedMs: Date.now() - started });
       return page;
     }).catch(error => {
-      this.diagnostics.record({ id: connectionId, method: "connectOverCDP", phase: "connect_failed", elapsedMs: Date.now() - started, error });
+      this.diagnostics.record({ level: "error", source: "bridge", id: connectionId, method: "connectOverCDP", phase: "connect_failed", elapsedMs: Date.now() - started, error });
       this.dropRelay(relay); throw error;
     });
     return relay.ready;

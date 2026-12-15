@@ -114,7 +114,8 @@ async function verifyRegistry(bundle) {
   const dispose = context.typert.register(hostContribution);
   const payloads = { list: { query: "docs" }, access: { sessionId: "verify" }, setAccess: { sessionId: "verify", enabled: true, profile: "verify", windowId: 1 },
     appAccess: { sessionId: "verify" }, setAppAccess: { sessionId: "verify", enabled: true, app: "fixture-app" },
-    setup: {}, focus: { ref: "dsh-browser://profile/1" }, apps: { query: "Unity" }, annotationSession: { client: "verify", revision: 1, sessionId: "verify", title: "Test", active: true }, manage: {}, diagnostics: {} };
+    setup: {}, focus: { ref: "dsh-browser://profile/1" }, apps: { query: "Unity" }, annotationSession: { client: "verify", revision: 1, sessionId: "verify", title: "Test", active: true }, manage: {}, diagnostics: {},
+    activity: { sessionId: "verify" }, stopActivity: { id: "act-1", sessionId: "verify" } };
   for (const descriptor of descriptors) {
     const registered = context.typert.local.get(`${descriptor.namespace}/${descriptor.method}`);
     assert.equal(registered?.id, descriptor.id, `${descriptor.method} must register`);

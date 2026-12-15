@@ -16,6 +16,14 @@
     </div>
     <label class="connection-toggle"><span>连接 DSH</span><input id="enabled" type="checkbox" role="switch" class="switch"></label>
     <output id="status" aria-live="polite">正在检查连接…</output>
+    <div id="live-activity" class="live-activity" role="status" aria-live="polite" hidden>
+      <div class="live-row">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span id="live-activity-text" class="live-text"></span>
+        <span id="live-activity-step" class="live-step" hidden></span>
+      </div>
+      <progress id="live-activity-progress" class="live-progress" max="100" aria-label="操控进度"></progress>
+    </div>
     <p id="compatibility" class="hint" role="status" hidden></p>
   </header>
   <div class="row utility-actions">

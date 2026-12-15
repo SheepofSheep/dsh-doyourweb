@@ -435,6 +435,10 @@ try {
   await page.waitForFunction(() => document.querySelector("#drop-zone").dataset.file === "local fixture only");
   assert.equal(await page.locator("#drop-zone").getAttribute("data-drops"), "2", "neither action replays a drop");
   assert.equal((await engine.network(tab.ref)).capturing, false);
+  assert.equal(bridge.diagnostics.state().recordInfo, false, "normal info logs default to off");
+  assert.equal(bridge.diagnostics.state().events.some(event => event.level === "info"), false, "info events are omitted while recordInfo is off");
+  bridge.diagnostics.state({ recordInfo: true });
+  await engine.read(tab.ref);
   const networkStart = await engine.network(tab.ref, { action: "start" }); assert.ok(networkStart.capturingSince);
   const capturedPage = await bridge.page(tab.ref);
   const capturedResponse = capturedPage.waitForResponse(response => response.url().includes("/api/test?"));
@@ -450,6 +454,7 @@ try {
   const phases = diagnostic.events.filter(event => event.correlationId === responseEvent.correlationId).map(event => event.phase);
   for (const phase of ["host_send", "extension_receive", "api_settle", "extension_response", "host_response"]) assert.ok(phases.includes(phase), `diagnostic stage ${phase}`);
   assert.equal(JSON.stringify(diagnostic).includes("private"), false, "diagnostics never store request/query/body content");
+  bridge.diagnostics.state({ recordInfo: false });
   console.log("PASS: same-page element drag, authorized local file and MIME drop, opt-in redacted network capture through the existing extension relay.");
   const softRead = await engine.read(tab.ref);
   const soft = await engine.act(tab.ref, { snapshot: softRead.snapshot, observe: "summary", steps: [
