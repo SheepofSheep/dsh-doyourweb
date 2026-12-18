@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import { runProcess } from "./runtime.js";
@@ -55,12 +55,6 @@ export async function preparePackage(candidate, signal, { home = os.tmpdir(), ru
   throw new Error("Package registry type is not supported; add an explicit installed command");
 }
 
-export function desktopCandidate() {
-  return { id: "cua-driver", label: "Cua Driver (DSH computer-use upstream)", kind: "desktop", provenance: "official", publisher: "github.com/trycua/cua",
-    version: "0.28.0", command: "cua-driver", args: ["mcp"], docs: "https://github.com/trycua/cua/tree/cua-driver-rs-v0.28.0/libs/cua-driver",
-    install: { type: "cua-release", tag: "cua-driver-rs-v0.28.0" } };
-}
-
 export async function installConnector(candidate, home, signal, { run = runProcess, find = findExecutable } = {}) {
   const directory = managedDirectory(home, candidate.id);
   await mkdir(directory, { recursive: true });
@@ -96,43 +90,6 @@ export async function installConnector(candidate, home, signal, { run = runProce
     const result = await run(winget, ["install", "--id", install.package, "--exact", "--source", "winget", "--disable-interactivity"], { signal, timeout: 180000 });
     if (result.exitCode !== 0) throw new Error(`winget could not finish. Review any license or OS confirmation in Windows, then retry: ${result.stdout} ${result.stderr}`);
     const command = await find(candidate.command); if (!command) throw new Error("Installed, but the command is not yet in the DSH process PATH; restart DSH or set its absolute path");
-    return { ...candidate, command, installed: true };
-  }
-  if (install?.type === "cua-release") {
-    const platform = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "darwin" : "linux";
-    const arch = process.arch === "arm64" ? "arm64" : "x86_64";
-    const release = await fetchJson(`https://api.github.com/repos/trycua/cua/releases/tags/${encodeURIComponent(install.tag)}`, signal);
-    const name = `cua-driver-rs-${candidate.version}-${platform}-${arch}${platform === "windows" ? "-binary.zip" : ".tar.gz"}`;
-    const asset = release.assets?.find(item => item.name === name);
-    if (!asset?.digest?.startsWith("sha256:") || !asset.browser_download_url.startsWith("https://github.com/trycua/cua/releases/download/")) throw new Error("No verified Cua Driver binary is available for this OS/architecture");
-    const response = await fetch(asset.browser_download_url, { signal: AbortSignal.any([AbortSignal.timeout(120000), ...(signal ? [signal] : [])]) }); if (!response.ok) throw new Error(`Driver download HTTP ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > 150e6 || `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== asset.digest) throw new Error("Driver download checksum mismatch or oversized archive");
-    const archive = path.join(directory, name); await writeFile(archive, bytes, { mode: 0o600 });
-    const unpack = path.join(directory, `binary-${randomUUID()}`); await mkdir(unpack, { recursive: true });
-    if (platform === "windows") {
-      const payload = Buffer.from(JSON.stringify({ archive, unpack }), "utf8").toString("base64");
-      // ZipFile.ExtractToDirectory on .NET Framework (Windows PowerShell 5.1) does
-      // not reject `..` entries, so every entry is resolved and checked against the
-      // destination first — the same guarantee the tar branch below already makes.
-      const script = `$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))|ConvertFrom-Json;$root=[IO.Path]::GetFullPath($p.unpack).TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar;$zip=[IO.Compression.ZipFile]::OpenRead($p.archive);try{foreach($entry in $zip.Entries){$target=[IO.Path]::GetFullPath([IO.Path]::Combine($p.unpack,$entry.FullName));if(-not $target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw "Unsafe driver archive path: $($entry.FullName)"}}}finally{$zip.Dispose()};[IO.Compression.ZipFile]::ExtractToDirectory($p.archive,$p.unpack)`;
-      const result = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { signal, timeout: 30000 });
-      if (result.exitCode !== 0) throw new Error(`Driver archive extraction failed: ${result.stderr}`);
-    } else {
-      const listing = await run("tar", ["-tzf", archive], { signal });
-      if (listing.exitCode !== 0 || listing.stdout.split("\n").some(name => name.startsWith("/") || name.split("/").includes(".."))) throw new Error("Unsafe driver archive paths");
-      const result = await run("tar", ["-xzf", archive, "-C", unpack], { signal }); if (result.exitCode !== 0) throw new Error("Driver extraction failed");
-    }
-    async function locate(dir, depth = 0) {
-      if (depth > 3) return;
-      for (const entry of await readdir(dir, { withFileTypes: true })) {
-        const file = path.join(dir, entry.name);
-        if (entry.isSymbolicLink()) continue;
-        if (entry.name === (process.platform === "win32" ? "cua-driver.exe" : "cua-driver") && (await stat(file)).isFile()) return file;
-        if (entry.isDirectory()) { const found = await locate(file, depth + 1); if (found) return found; }
-      }
-    }
-    const command = await locate(unpack); if (!command) throw new Error("Downloaded archive does not contain cua-driver");
     return { ...candidate, command, installed: true };
   }
   throw new Error("No automatic installer is available; configure an installed executable or remote MCP URL");

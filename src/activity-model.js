@@ -40,7 +40,7 @@ export function resolveMatrixPattern(record) {
   if (FLOW_OPS.has(op)) return "flow";
   const tool = String(record.tool || "");
   if (SCAN_TOOLS.has(tool)) return "scan";
-  if (tool === "app_type") return "flow";
+  if (tool === "app_call") return "flow";
   return "pulse";
 }
 

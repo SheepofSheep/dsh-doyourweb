@@ -1,5 +1,5 @@
+import { watchActivity } from "./activity-feed.js";
 import { createElement as h, useEffect, useState } from "react";
-import { IconGlobeOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { formatMention } from "./protocol.js";
 import { contextDisplay, contextRule, insertDraftReference } from "./context-display.js";
 import { BrowserGuide } from "./browser-guide.js";
@@ -60,7 +60,7 @@ export function DoYourWebIcon({ size = 18, className = "dyw-brand", ...props }) 
 }
 
 export function BrowserGlyph({ kind = "app", size = 16, ...props }) {
-  const paths = { app: "M4 4h16v13H4zM8 21h8m-4-4v4", search: "m16 16 4 4M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0", refresh: "M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 13-3l2 3M4 16l2 3a8 8 0 0 0 13-3", add: "M12 5v14M5 12h14", chevron: "m9 5 7 7-7 7", annotation: "m4 16-1 5 5-1L20 8l-4-4zM13 7l4 4", log: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4" };
+  const paths = { globe: "M2 12h20M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20", app: "M4 4h16v13H4zM8 21h8m-4-4v4", search: "m16 16 4 4M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0", refresh: "M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 13-3l2 3M4 16l2 3a8 8 0 0 0 13-3", add: "M12 5v14M5 12h14", chevron: "m9 5 7 7-7 7", annotation: "m4 16-1 5 5-1L20 8l-4-4zM13 7l4 4", log: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4" };
   return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, ...props }, h("path", { d: paths[kind] || paths.app }));
 }
 
@@ -68,7 +68,7 @@ export function ObjectIcon({ src, app = false, size = 18 }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   return src && !failed ? h("img", { src, width: size, height: size, alt: "", style: { display: "block", objectFit: "contain" }, onError: () => setFailed(true) })
-    : app ? h(BrowserGlyph, { size }) : h(IconGlobeOutlineRegular, { size });
+    : h(BrowserGlyph, { kind: app ? "app" : "globe", size });
 }
 
 export function CompactContext({ node, raw }) {
@@ -176,8 +176,8 @@ function ApplicationAccess({ service, sessionId, refresh, onChange }) {
       h("span", { className: "dyw-switch-copy" },
         h("strong", null, "允许 Agent 无需 @ 使用应用"),
         h("small", null, enabled
-          ? access?.app ? "已开启 · 仅限当前会话和指定程序" : "已开启 · 当前会话可查找并使用运行中的应用"
-          : "打开即用，无需先选定程序；安装连接器和前台操作仍需确认")),
+          ? access?.app ? "已开启 · 仅限当前会话和指定程序的连接器" : "已开启 · 可查找运行中的应用并使用连接器"
+          : "仅授权 MCP / CLI 连接器。电脑操作由 DSH 单独授权")),
       h("input", { type: "checkbox", role: "switch", className: "dyw-switch", checked: enabled, disabled: saving,
         onChange: event => void update(event.target.checked, access?.app) })),
     apps.length > 0 && h("label", { className: "dyw-access-scope" },
@@ -187,6 +187,7 @@ function ApplicationAccess({ service, sessionId, refresh, onChange }) {
         void update(enabled, app?.ref);
       } }, h("option", { value: "" }, "全部运行中的应用（自动查找）"),
       ...apps.map(app => h("option", { key: app.ref, value: app.ref }, `${app.displayName || app.product || app.name} · ${app.title || "应用窗口"}`)))),
+    enabled && h("small", { className: "dyw-muted" }, "点击、输入与截图需在 DSH 自动电脑操作中单独授权。"),
     error && h("p", { role: "status", className: "dyw-muted" }, error));
 }
 
@@ -270,7 +271,7 @@ export function BrowserSettings({ preferences, dockPreferences }) {
         h("label", { className: "dyw-switch-row" },
           h("span", { className: "dyw-switch-copy" },
             h("strong", null, "显示操控状态栏"),
-            h("small", null, "在对话输入框上方实时展示浏览器与桌面操控进度")),
+            h("small", null, "在对话输入框上方展示网页与应用连接器进度")),
           h("input", { type: "checkbox", role: "switch", className: "dyw-switch", checked: dock.enabled,
             onChange: event => updateDock({ enabled: event.target.checked }) })),
         h("div", { className: "dyw-settings-divider" }),
@@ -359,35 +360,19 @@ export function BrowserSettings({ preferences, dockPreferences }) {
 }
 
 export function BrowserPanel({ service, conversation, sessionId, watchTabs, preferences, dockPreferences, onRequestSettings, initialView = "tabs", panelId = id }) {
-  const [view, setView] = useState(initialView), [query, setQuery] = useState(""), [items, setItems] = useState([]);
+  const [view, setView] = useState(initialView), [query, setQuery] = useState(""), [results, setResults] = useState(null);
   useEffect(() => onRequestSettings?.(() => setView("settings")), [onRequestSettings]);
   const [logs, setLogs] = useState(null), [busy, setBusy] = useState(true), [notice, setNotice] = useState("");
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [search, setSearch] = useState("");
-  const [authorizationSession, setAuthorizationSession] = useState();
+  const search = query.trim();
+  const items = results?.query === search && results.sessionId === sessionId && results.view === view ? results.items : [];
   const [liveActivity, setLiveActivity] = useState([]);
   const [logLevel, setLogLevel] = useState("all");
   useEffect(() => {
-    const timer = setTimeout(() => setSearch(query), 200);
-    return () => clearTimeout(timer);
-  }, [query]);
-  useEffect(() => {
-    if (!sessionId || !["tabs", "apps"].includes(view)) { setLiveActivity([]); return; }
-    const api = service?.();
-    if (typeof api?.activity !== "function") { setLiveActivity([]); return; }
-    let alive = true;
-    const poll = async () => {
-      if (!alive || globalThis.document?.hidden) return;
-      try {
-        const result = await service?.()?.activity?.({ sessionId });
-        if (alive && result?.ok && Array.isArray(result.value?.active)) setLiveActivity(result.value.active);
-      } catch {}
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), 1000);
-    timer?.unref?.();
-    return () => { alive = false; clearInterval(timer); };
+    setLiveActivity([]);
+    if (!sessionId || !["tabs", "apps"].includes(view) || typeof service?.()?.activity !== "function") return;
+    return watchActivity(service, sessionId, value => setLiveActivity(value.active));
   }, [view, sessionId, service]);
   useEffect(() => {
     if (view !== "tabs" || !watchTabs) return;
@@ -405,27 +390,48 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs, pref
       if (!result.ok) throw new Error("无法载入，请重试或检查浏览器连接。");
       if (view === "logs") setLogs(result.value);
       else {
-        setItems(result.value[view === "tabs" ? "tabs" : "apps"]);
-        if (view === "tabs") setAuthorizationSession(sessionId);
+        setResults({ query: search, sessionId, view, items: result.value[view === "tabs" ? "tabs" : "apps"] });
         if (result.value.error) { setFailed(true); setNotice("应用列表暂时不可用，请重试。"); }
         if (result.value.connected === false) setNotice("浏览器尚未连接，请打开连接设置。");
       }
     };
-    load().catch(() => { if (!controller.signal.aborted) { setFailed(true); setNotice("无法载入，请重试或检查连接。"); } })
+    const request = () => load().catch(() => { if (!controller.signal.aborted) { setResults(null); setFailed(true); setNotice("无法载入，请重试或检查连接。"); } })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
-    return () => controller.abort();
+    const timer = search ? setTimeout(request, 150) : undefined;
+    if (!search) void request();
+    return () => { clearTimeout(timer); controller.abort(); };
   }, [view, search, refresh, sessionId, service]);
   const tabs = [["tabs", "网页"], ["apps", "应用"], ["logs", "诊断日志"], ["guide", "使用教程"], ["settings", "设置"]];
   const changeView = (key, element) => {
     element?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     if (key === view) return;
-    setItems([]); setLogs(null); setView(key); setQuery(""); setSearch("");
+    setResults(null); setLogs(null); setView(key); setQuery("");
   };
   const pick = item => {
     const label = view === "tabs" ? item.title || item.url : item.comment || [item.displayName || item.product || item.name, item.title].filter(Boolean).join(" · ");
     const ref = view === "tabs" ? formatMention(item) : `@[${label.replace(/[\[\]\\\r\n]/g, " ").slice(0, 128)}](${item.ref})`;
     setNotice(insertDraftReference(conversation, sessionId, { source: view === "tabs" ? "browser-tabs" : "desktop-apps", ref, label,
-      appearance: "file", clipboardText: ref }) ? "已加入当前会话草稿" : "当前草稿暂不可写入，请稍后再试。");
+      appearance: "file", clipboardText: ref }) ? `已将「${label.slice(0, 48)}」加入草稿` : "当前草稿暂不可写入，请稍后再试。");
+  };
+  const navigateResults = event => {
+    if (event.nativeEvent?.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const { key, currentTarget } = event;
+    const panel = currentTarget.closest(".dyw-panel");
+    const input = panel.querySelector("input[type=search]");
+    if (key === "Escape") {
+      event.preventDefault();
+      if (currentTarget === input) setQuery("");
+      input.focus();
+    } else if (key === "Enter" && currentTarget === input) {
+      event.preventDefault();
+      if (!busy && sessionId && items.length === 1 && !event.repeat) pick(items[0]);
+    } else if (key === "ArrowDown" || key === "ArrowUp") {
+      event.preventDefault();
+      const rows = [...panel.querySelectorAll(".dyw-object:enabled")];
+      const index = rows.indexOf(currentTarget);
+      const next = key === "ArrowDown" ? index + 1 : index === -1 ? rows.length - 1 : index - 1;
+      (rows[next] || input).focus();
+    }
   };
   const updateLogs = async request => {
     try {
@@ -498,9 +504,9 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs, pref
       h(LedProgressRail, { status: live.status || "running", pct: livePct, count: 16 }));
     })(),
     ["tabs", "apps"].includes(view) && h("div", { className: "dyw-search" }, h(BrowserGlyph, { kind: "search", size: 15 }),
-      h("input", { type: "search", placeholder: view === "tabs" ? "搜索网页标题或地址" : "搜索应用或窗口", "aria-label": "搜索", value: query, onChange: event => setQuery(event.target.value) })),
+      h("input", { type: "search", onKeyDown: navigateResults, placeholder: view === "tabs" ? "搜索标题、网址或浏览器" : "搜索应用或窗口", "aria-label": "搜索", value: query, onChange: event => setQuery(event.target.value) })),
     h("p", { role: "status", className: "dyw-muted dyw-status" }, busy ? "正在载入…" : notice || (!sessionId && ["tabs", "apps"].includes(view) ? "打开聊天会话后可加入草稿。" : "")),
-    view === "tabs" && h("p", { className: "dyw-muted" }, "点击网页即可加入草稿；发送带 @ 引用的消息后，该页就授权给当前会话。"),
+    view === "tabs" && h("p", { className: "dyw-muted" }, "↑↓ 选页，回车加入草稿，Esc 返回搜索。发送引用后才授权。"),
     h("div", { id: `${panelId}-content`, role: "tabpanel", "aria-labelledby": `${panelId}-${view}`, "aria-busy": busy },
     view === "guide" ? h(BrowserGuide) : view === "settings" ? h(BrowserSettings, { preferences, dockPreferences }) : view === "logs" ? logs && h("div", null,
       h("div", { className: "dyw-log-header" },
@@ -558,10 +564,11 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs, pref
       : h("div", null, !busy && !!items.length && h("p", { className: "dyw-count dyw-muted" }, `${items.length} 个${view === "tabs" ? "网页" : "应用"}`),
         h("ul", { className: "dyw-list" }, ...items.map(item => {
           const title = item.comment || (view === "tabs" ? item.title || item.url : item.displayName || item.product || item.name);
-          const authorized = sessionId && authorizationSession === sessionId ? item.authorized : undefined;
+          const authorized = sessionId ? item.authorized : undefined;
           const activeItem = liveActivity.find(entry => entry.targetRef === item.ref);
-          const subtitle = view === "tabs" ? `${new URL(item.url).protocol === "file:" ? "本地 HTML" : new URL(item.url).hostname} · ${item.browser}${authorized === false ? " · 未授权" : authorized === undefined ? " · 状态未知" : ""}${item.discarded || item.frozen || item.status === "unloaded" ? " · 休眠，打开后可用" : ""}` : item.title;
-          return h("li", { key: item.ref }, h("button", { type: "button", className: "dyw-object", title: `${title}\n${subtitle || ""}\n加入草稿`, disabled: !sessionId, onClick: () => pick(item) },
+          const url = view === "tabs" ? new URL(item.url) : null;
+          const subtitle = url ? `${url.protocol === "file:" ? "本地 HTML" : url.hostname} · ${item.browser}${authorized === false ? " · 未授权" : authorized === undefined ? " · 状态未知" : ""}${item.discarded || item.frozen || item.status === "unloaded" ? " · 休眠，打开后可用" : ""}` : item.title;
+          return h("li", { key: item.ref }, h("button", { type: "button", className: "dyw-object", title: `${title}\n${url ? url.host + url.pathname : subtitle || ""}\n加入草稿`, disabled: !sessionId, onKeyDown: navigateResults, onClick: () => pick(item) },
             h(ObjectIcon, { src: view === "tabs" ? item.favicon : item.icon, app: view === "apps" }),
             h("span", null,
               h("span", { className: "dyw-object-head" }, h("strong", null, title), activeItem ? h("span", { className: "dyw-pill-live", title: activeItem.action }, "操控中") : view === "tabs" && authorized === true && h("span", { className: "dyw-pill-auth" }, "已授权")),

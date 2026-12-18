@@ -154,6 +154,11 @@ try {
   assert.equal(image.readUInt32BE(16), 16);
   assert.equal(image.readUInt32BE(20), 16);
   const engine = new BrowserEngine(bridge, { artifactDir: path.join(home, "captures") });
+  const field = await engine.inspectLocator(page.locator("#name"));
+  assert.equal(field.targetName, "Name");
+  assert.deepEqual(field.rect, await page.locator("#name").boundingBox());
+  const framed = page.frameLocator("#upload-frame").locator("#frame-file");
+  assert.deepEqual((await engine.inspectLocator(framed)).rect, await framed.boundingBox());
   const access = new SessionBrowserAccess(bridge);
   const agent = { session: { id: "open-tab-fixture" } };
   const openedUrl = fixtureUrl + "/?session-open=1";
@@ -525,13 +530,18 @@ try {
   await assert.rejects(engine.act(tab.ref, { snapshot: beforeReload.snapshot, steps: [{ op: "click", selector: "#save" }] }), /stale/);
   const beforeCancel = await engine.read(tab.ref);
   const controller = new AbortController();
-  const cancelTimer = setTimeout(() => controller.abort(), 250);
+  const notify = bridge.notifyActivity;
+  bridge.notifyActivity = (ref, state) => {
+    notify.call(bridge, ref, state);
+    if (state.stepIndex === 1) controller.abort();
+  };
   const interrupted = await engine.act(tab.ref, { snapshot: beforeCancel.snapshot, steps: [
     { op: "click", selector: "#missing" }, { op: "click", selector: "#save" },
-  ] }, controller.signal).finally(() => clearTimeout(cancelTimer));
+  ] }, controller.signal).finally(() => { bridge.notifyActivity = notify; });
   assert.equal(interrupted.cancelled, true, JSON.stringify(interrupted));
   assert.equal(interrupted.completed.length, 0);
-  assert.equal(interrupted.uncertainStep, 0);
+  assert.equal(interrupted.failure.dispatch, "none");
+  assert.equal(interrupted.uncertainStep, undefined);
   const recovered = await engine.read(tab.ref);
   assert.equal(recovered.lastAction.cancelled, true);
   const capture = await engine.capture(tab.ref);

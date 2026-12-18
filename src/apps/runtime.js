@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { clip } from "../output.js";
-import { driverData, controlPage } from "./desktop.js";
 import packageManifest from "../../package.json" with { type: "json" };
 
 export class UncertainOperation extends Error {
@@ -143,24 +142,12 @@ export class McpConnection {
 
 export async function projectMcpResult(result, captures, limit = 8000, store) {
   const output = { isError: !!result.isError, content: [], untrusted: true };
-  const data = driverData(result);
-  const hasControls = Array.isArray(data.elements) || typeof data.snapshot_id === "string";
-  const projected = hasControls ? { ...controlPage(data, 0, Math.max(400, Math.floor(limit * .65))),
-    window_bounds: data.window_bounds, screenshot_width: data.screenshot_width, screenshot_height: data.screenshot_height,
-    degraded: data.degraded, degraded_reason: data.degraded_reason, capture_coverage: data.capture_coverage } : result.structuredContent;
-  const structured = projected === undefined ? undefined : JSON.stringify(projected);
+  const structured = JSON.stringify(result.structuredContent);
   let remaining = limit;
-  if (!hasControls && typeof data.effect === "string") {
-    output.action = Object.fromEntries(["effect", "route", "delivery", "escalation", "evidence"].filter(k => data[k] !== undefined).map(k => [k, data[k]]));
-  }
-  if (hasControls) {
-    output.state = projected;
-    remaining = Math.max(0, remaining - structured.length);
-  }
   for (const block of (result.content || []).slice(0, 20)) {
     if (block.type === "text") {
       if (structured !== undefined) {
-        try { if (isDeepStrictEqual(JSON.parse(block.text), hasControls ? data : result.structuredContent)) continue; }
+        try { if (isDeepStrictEqual(JSON.parse(block.text), result.structuredContent)) continue; }
         catch { /* Distinct commentary remains part of the result. */ }
       }
       const text = clip(block.text || "", Math.max(0, remaining));
@@ -170,7 +157,7 @@ export async function projectMcpResult(result, captures, limit = 8000, store) {
       if (typeof block.data !== "string" || block.data.length > 16 * 1024 * 1024) throw new Error("MCP screenshot exceeds image size limit");
       await mkdir(captures, { recursive: true });
       // The browser path names its files `dsh-capture-<uuid>.png` so the shared
-      // retention index can recognise ownership. Desktop screenshots must use the
+      // retention index can recognise ownership. MCP images must use the
       // same prefix, or CaptureStore refuses to adopt or expire them.
       const file = path.join(captures, `dsh-capture-${randomUUID()}.${block.mimeType === "image/png" ? "png" : block.mimeType === "image/jpeg" ? "jpg" : "webp"}`);
       await writeFile(file, Buffer.from(block.data, "base64"), { mode: 0o600 });
@@ -178,6 +165,6 @@ export async function projectMcpResult(result, captures, limit = 8000, store) {
       output.content.push({ type: "image", path: file, mimeType: block.mimeType });
     } else if (block.type === "resource_link") output.content.push({ type: "resource", name: clip(block.name || "", 100), uri: clip(block.uri || "", 1000) });
   }
-  if (structured !== undefined && !hasControls) output.structured = clip(structured, Math.max(0, remaining));
+  if (structured !== undefined) output.structured = clip(structured, Math.max(0, remaining));
   return output;
 }

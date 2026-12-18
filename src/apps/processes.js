@@ -1,5 +1,4 @@
-import { execFile, spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -10,7 +9,7 @@ import { windowsWorker } from "./powershell.js";
 export const runFile = promisify(execFile);
 
 export class AppUnavailable extends Error {
-  constructor(message = "Application exited or its window changed; use a background MCP/CLI or read app_desktop to open the selected application automatically") { super(message); this.code = "APP_WINDOW_UNAVAILABLE"; }
+  constructor(message = "Application exited or its window changed; select the current application again or use DSH Computer Use with separate permission") { super(message); this.code = "APP_WINDOW_UNAVAILABLE"; }
 }
 
 function awaitWithSignal(promise, signal) {
@@ -26,17 +25,6 @@ function awaitWithSignal(promise, signal) {
   });
 }
 
-export async function launchApplication(app, signal) {
-  signal?.throwIfAborted();
-  if (!path.isAbsolute(app.path || "") || !/\.exe$/i.test(app.path)) throw new AppUnavailable("This app has no executable path; choose its installed entry with @ or use its MCP/CLI connector");
-  await new Promise((resolve, reject) => {
-    // This is the selected interactive app, not a hidden connector/helper process.
-    // Do not force its initial window hidden: the desktop driver must be able to find it.
-    const child = spawn(app.path, [], { detached: true, stdio: "ignore", windowsHide: false, shell: false });
-    child.once("error", reject); child.once("spawn", () => { child.unref(); resolve(); });
-  });
-}
-
 export async function processWindows({ signal } = {}) {
   if (process.platform === "win32") {
     const { stdout } = await windowsWorker.run(windowsInventory, { signal });
@@ -44,7 +32,7 @@ export async function processWindows({ signal } = {}) {
     const windows = usefulWindows(Array.isArray(value) ? value : [value]);
     return windows;
   }
-  throw new Error("Running-app inventory currently requires Windows; configure a desktop connector for this platform");
+  throw new Error("Running-app inventory currently requires Windows. For GUI work use DSH Computer Use where available");
 }
 
 async function inspectWindow(app, { signal, present = false } = {}) {
@@ -67,7 +55,7 @@ export async function findExecutable(command, extra = []) {
 }
 
 export class AppInventory {
-  constructor({ inventory = processWindows, inspect = inventory === processWindows ? inspectWindow : undefined, launch = launchApplication, wait = delay } = {}) { this.inventory = inventory; this.inspect = inspect; this.launch = launch; this.wait = wait; this.runtime = randomUUID(); this.apps = new Map(); this.known = new Map(); this.launching = new Map(); this.attempted = new Set(); this.updated = 0; this.pending = undefined; }
+  constructor({ inventory = processWindows, inspect = inventory === processWindows ? inspectWindow : undefined } = {}) { this.inventory = inventory; this.inspect = inspect; this.runtime = randomUUID(); this.apps = new Map(); this.known = new Map(); this.updated = 0; this.pending = undefined; }
   async list(query = "", signal, refresh = false) {
     signal?.throwIfAborted();
     if (refresh || Date.now() - this.updated > 2500) {
@@ -110,38 +98,9 @@ export class AppInventory {
     if (!app?.windowId) throw new AppUnavailable();
     return app;
   }
-  async ensureWindow(ref, signal) {
-    if (this.launching.has(ref)) return this.launching.get(ref);
-    const job = this.openWindow(ref, signal); this.launching.set(ref, job);
-    try { return await job; } finally { this.launching.delete(ref); }
-  }
   async showWindow(ref, signal) {
     const app = await this.resolve(ref, signal, { window: false });
     return !!(app.windowId && await this.inspect?.(app, { signal, present: true }));
-  }
-  async openWindow(ref, signal) {
-    const selected = await this.resolve(ref, signal, { window: false });
-    if (selected.windowId && this.inspect) {
-      const current = await this.inspect(selected, { signal });
-      if (current) { this.attempted.delete(ref); return current; }
-    }
-    await this.list("", signal, true);
-    const current = this.apps.get(ref);
-    if (current?.windowId) { this.attempted.delete(ref); return current; }
-    const match = () => {
-      const rows = [...new Map([...this.apps.values()].filter(row => row.windowId && row.path && row.path.toLowerCase() === selected.path?.toLowerCase()).map(row => [`${row.pid}:${row.windowId}`, row])).values()];
-      if (rows.length > 1) throw new AppUnavailable("Several windows belong to this app; select the intended window with @");
-      if (!rows.length) return;
-      const app = { ...rows[0], ref }; this.apps.set(ref, app); this.known.set(ref, app); this.attempted.delete(ref); return app;
-    };
-    const existing = match(); if (existing) return existing;
-    if (this.attempted.has(ref)) throw new AppUnavailable("Automatic launch did not produce an available window. Use the app's background MCP/CLI or computer-use launch workflow; do not repeat inputs with uncertain effects.");
-    this.attempted.add(ref); await this.launch(selected, signal);
-    for (let attempt = 0; attempt < 8; attempt++) {
-      await this.wait(500, undefined, { signal }); await this.list("", signal, true);
-      const app = match(); if (app) return app;
-    }
-    throw new AppUnavailable("The app was launched but no window is ready yet. Use its background connector or inspect the launch with computer use; do not replay an earlier action.");
   }
 }
 

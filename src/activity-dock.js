@@ -1,3 +1,4 @@
+import { watchActivity } from "./activity-feed.js";
 import { createElement as h, useEffect, useState } from "react";
 import { BRAND_BLUE_PATH, BRAND_WHITE_PATH } from "./brand.js";
 import {
@@ -618,50 +619,36 @@ export function ActivityDock({ service, sessionId, dockPreferences, onOpenSettin
   const activeCount = state.active.length;
 
   useEffect(() => {
+    setState({ active: [], recent: [], revision: 0 });
     if (!settings.enabled || !sessionId || typeof service?.()?.activity !== "function") return;
-    let alive = true;
-    const poll = async () => {
-      if (!alive || globalThis.document?.hidden) return;
-      try {
-        const result = await service?.()?.activity?.({ sessionId });
-        if (alive && result?.ok && result.value) {
-          if (result.value.active?.length) lastActiveRef.current = Date.now();
-          setState(result.value);
-          setNow(Date.now());
-        }
-      } catch {}
-    };
-    void poll();
-    const interval = activeCount > 0 ? 350 : 1200;
-    const timer = setInterval(() => void poll(), interval);
-    timer?.unref?.();
-    const onVisibility = () => { if (!globalThis.document?.hidden) void poll(); };
-    globalThis.document?.addEventListener?.("visibilitychange", onVisibility);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      globalThis.document?.removeEventListener?.("visibilitychange", onVisibility);
-    };
-  }, [settings.enabled, service, sessionId, activeCount]);
+    return watchActivity(service, sessionId, value => {
+      if (value.active.length) lastActiveRef.current = Date.now();
+      setState(value);
+      setNow(Date.now());
+    });
+  }, [settings.enabled, service, sessionId]);
 
-  useEffect(() => {
-    if (!settings.enabled) return;
-    const recentTop = state.recent[0];
-    const recentAge = recentTop ? now - (recentTop.endedAt || recentTop.updatedAt || now) : Infinity;
-    const needFastTick = activeCount > 0;
-    const needLingerTick = !needFastTick && recentTop && dismissedId !== recentTop.id && recentAge < 14000;
-    if (!needFastTick && !needLingerTick) return;
-    const tick = setInterval(() => setNow(Date.now()), needFastTick ? 250 : 1000);
-    tick?.unref?.();
-    return () => clearInterval(tick);
-  }, [settings.enabled, activeCount, state.recent, dismissedId]);
-
-  if (!settings.enabled) return null;
-
-  const isActive = state.active.length > 0;
+  const isActive = activeCount > 0;
   const recentTop = state.recent[0];
   const recentAge = recentTop ? now - (recentTop.endedAt || recentTop.updatedAt || now) : Infinity;
   const lingerMs = recentTop?.status === "completed" ? 6500 : 12000;
+  useEffect(() => {
+    if (!settings.enabled) return;
+    if (isActive) {
+      const tick = setInterval(() => setNow(Date.now()), 250);
+      tick.unref?.();
+      return () => clearInterval(tick);
+    }
+    if (!recentTop || dismissedId === recentTop.id) return;
+    const remaining = (recentTop.endedAt || recentTop.updatedAt) + lingerMs - Date.now();
+    if (remaining < 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), remaining + 1);
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  }, [settings.enabled, isActive, recentTop, dismissedId, lingerMs]);
+
+  if (!settings.enabled) return null;
+
   const showRecentAsPrimary = !isActive && recentTop && dismissedId !== recentTop.id && (expanded || recentAge <= lingerMs);
   const primary = isActive ? state.active[0] : (showRecentAsPrimary ? recentTop : null);
   const isIdle = !primary;

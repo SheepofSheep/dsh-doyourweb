@@ -1,5 +1,7 @@
 # 浏览器动作证据、局部观察与调用复用
 
+> 历史设计记录。0.3.1 已移除下文的旧桌面驱动与输入工具，当前行为见[应用指南](annotations-and-apps.md)。
+
 ## 0.2.0：执行、观察、确认分开
 
 `browser_act` 和 `browser_upload` 新增可选 `observation: {scope, selector, query, depth}`，语义与读取一致，只作用于本次动作后的快照。未传仍读 body，不隐式继承前次局部读取；显式 `main` 保留“非唯一或不可见则 body”的既有契约。明确 selector 消失或导航导致观察失败时返回 `readError`，不静默回退全页。`summary` 不生成后置快照，`handle` 仍生成所选范围的快照但省略正文。

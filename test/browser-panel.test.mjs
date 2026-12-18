@@ -22,9 +22,6 @@ async function loadPanel() {
         builder.onResolve({ filter: /^react$/ }, () => ({
           path: path.join(root, "test", "fixtures", "browser-panel-react.mjs"),
         }));
-        builder.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({
-          path: path.join(root, "test", "fixtures", "browser-panel-primitives.mjs"),
-        }));
       },
     }],
   });
@@ -161,4 +158,34 @@ test("tutorial and settings stay local, and only Connection settings opens the a
     assert.equal(setupCalls, 1);
     assert.deepEqual(opened, [["https://example.com/setup#example", "_blank", "noopener"]]);
   } finally { globalThis.window = originalWindow; }
+});
+
+test("search picks only current results, respects IME and adds a reference without submitting", async () => {
+  const { renderBrowserPanel } = await loadPanel();
+  const inserted = [];
+  const tab = { ref: "dsh-browser://edge/1", title: "测试网页", url: "https://example.com/docs", browser: "Edge" };
+  const props = { sessionId: "s", service: () => ({ list: async () => ({ ok: true, value: { tabs: [tab] } }) }),
+    conversation: { input: { shell: () => ({ state: { getSnapshot: () => ({ draftRev: 1 }) },
+      insertReference: value => inserted.push(value) }) } } };
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node?.props ? [node, ...nodes(node.props.children)] : [];
+  for (const effect of renderBrowserPanel(props).effects) await effect();
+  await new Promise(resolve => setImmediate(resolve));
+  const elements = () => nodes(renderBrowserPanel(props).tree);
+  const search = () => elements().find(row => row.props.type === "search").props;
+  let focused = false;
+  const row = { focus: () => { focused = true; } };
+  const input = { focus() {}, closest: () => ({ querySelector: () => input, querySelectorAll: () => [row] }) };
+  const key = (key, isComposing = false) => search().onKeyDown({ key, currentTarget: input, nativeEvent: { isComposing }, preventDefault() {} });
+  key("ArrowDown");
+  assert.equal(focused, true);
+  key("Enter", true);
+  assert.equal(inserted.length, 0);
+  key("Enter");
+  assert.equal(inserted[0].ref, "@[测试网页](dsh-browser://edge/1)");
+  search().onChange({ target: { value: "另一个页面" } });
+  assert.equal(elements().some(node => node.props.className === "dyw-object"), false);
+  key("Enter");
+  assert.equal(inserted.length, 1);
+  key("Escape");
+  assert.equal(search().value, "");
 });

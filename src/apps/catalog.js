@@ -20,7 +20,7 @@ export function fingerprint(candidate) {
 
 export function validateConnector(value) {
   if (!value || typeof value !== "object" || !/^[a-zA-Z0-9._/-]{1,160}$/.test(value.id || "")
-    || !["mcp", "cli", "desktop"].includes(value.kind) || typeof value.label !== "string" || !value.label.trim()) throw new Error("Connector needs an id, label and mcp/cli/desktop kind");
+    || !["mcp", "cli"].includes(value.kind) || typeof value.label !== "string" || !value.label.trim()) throw new Error("Connector needs an id, label and mcp/cli kind");
   if (value.url) {
     const url = new URL(value.url);
     if (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))) throw new Error("Use HTTPS, or an explicitly approved loopback HTTP endpoint");

@@ -102,6 +102,7 @@ async function loadClientBundle(file, stubs = {}) {
   if (path.resolve(file) === path.resolve(root, "lib/client.js")) assert.equal(entry[0], PACKAGE, "client loader ID must match the package");
   const external = { "@deepseek-ai/cordis": cordis, ...stubs };
   return entry[1](id => {
+    if (id === "@deepseek-ai/dsh-client-ui-primitives/client") id = "@deepseek-ai/dsh-client-ui-primitives";
     if (external[id] === undefined) throw new Error(`${path.basename(file)} required unexpected module ${id}`);
     return external[id];
   });
@@ -191,7 +192,6 @@ async function verifyBuiltClient(gatewayBundle, inputBundle) {
   try {
     built = await loadClientBundle(path.resolve(root, "lib/client.js"), {
       react: { createElement: () => null, useState: () => [undefined, () => {}], useEffect: effect => cleanups.push(effect()) },
-      "@deepseek-ai/dsh-client-ui-primitives": { IconGlobeOutlineRegular: () => null },
     });
   } catch (error) {
     console.log(`SKIP: lib/client.js is not usable yet (${error.message}); run \`npm run build\` to include this check.`);
@@ -372,7 +372,7 @@ async function verifyBuiltClient(gatewayBundle, inputBundle) {
 function stateReadyItems(state, name) { return state.groups.find(group => group.source === name)?.items || []; }
 
 async function verifyNativeReferenceSource(bundle, searchBundle) {
-  const native = await loadClientBundle(bundle, { react: {}, "react/jsx-runtime": {}, "@deepseek-ai/dsh-client-ui-primitives": {} });
+  const native = await loadClientBundle(bundle, { "@deepseek-ai/dsh-client-store": {}, react: {}, "react/jsx-runtime": {}, "@deepseek-ai/dsh-client-ui-primitives": {} });
   const sources = [], lookups = [];
   const service = { live: { sources }, registerSource(source) { sources.push(source); return () => {}; } };
   const binding = { session: { getSnapshot: () => ({ openState: "open" }),

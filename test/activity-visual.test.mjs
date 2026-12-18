@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import os from "node:os";
+import { watchActivity } from "../src/activity-feed.js";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -8,13 +10,11 @@ import { build } from "esbuild";
 import {
   ActivityTracker,
   describeBrowserStep,
-  describeDesktopStep,
   isActiveForegroundGuard,
   resolveActivityProgress,
   resolveMatrixPattern,
 } from "../src/activity-tracker.js";
 import { BrowserEngine } from "../src/engine.js";
-import { Applications } from "../src/apps/service.js";
 import { installActivity } from "../extension/activity.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -28,7 +28,7 @@ test("ActivityTracker tracks session-scoped operations, steps, cancellation and 
     action: "准备操作", stepTotal: 2, focusable: true,
   }, { onStop: () => { stopped = true; return true; } });
   const runB = tracker.begin({
-    sessionId: "s-2", channel: "desktop", tool: "app_mouse",
+    sessionId: "s-2", channel: "app", tool: "app_call",
     targetRef: "dsh-app://win/1", targetLabel: "Notepad", action: "后台点击",
   });
 
@@ -57,14 +57,11 @@ test("ActivityTracker tracks session-scoped operations, steps, cancellation and 
   assert.equal(snapAfter.recent.length, 1);
   assert.equal(snapAfter.recent[0].status, "cancelled");
 
+  assert.doesNotMatch(JSON.stringify(describeBrowserStep({ op: "fill", value: "private-input" })), /private-input/);
+  assert.doesNotMatch(JSON.stringify(describeBrowserStep({ op: "navigate", value: "https://example.com/?private-input" })), /private-input/);
   const maskedFill = describeBrowserStep({ op: "fill", value: "super-secret-pass" }, { targetName: "密码", sensitive: true });
   assert.doesNotMatch(maskedFill.detail, /super-secret-pass/);
   assert.match(maskedFill.badge, /密码/);
-
-  const dragDesc = describeDesktopStep("drag", { from_x: 10, from_y: 20, to_x: 200, to_y: 180 }, { foreground: false });
-  assert.match(dragDesc.action, /拖拽窗口内容/);
-  assert.match(dragDesc.detail, /\(10, 20\) → \(200, 180\)/);
-  assert.equal(dragDesc.op, "drag");
 
   // Single-source-of-truth domain helpers: progress, matrix pattern, and active-only foreground guard.
   assert.equal(resolveActivityProgress({ status: "running", progress: 0 }), 0);
@@ -83,7 +80,9 @@ test("ActivityTracker tracks session-scoped operations, steps, cancellation and 
   tracker.close();
 });
 
-test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and cancels via ActivityTracker", async () => {
+test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and cancels via ActivityTracker", async t => {
+  const artifactDir = await mkdtemp(path.join(os.tmpdir(), "dyw-captures-"));
+  t.after(() => rm(artifactDir, { force: true, recursive: true }));
   const tracker = new ActivityTracker();
   const cdpCalls = [];
   const notifications = [];
@@ -102,8 +101,7 @@ test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and ca
     },
     locator: () => ({
       ariaSnapshot: async () => '- button "Submit" [ref=e1]',
-      boundingBox: async () => ({ x: 100, y: 120, width: 80, height: 32 }),
-      evaluate: async () => ({ name: "Submit", sensitive: false }),
+      evaluate: async () => ({ name: "Submit", sensitive: false, rect: { x: 100, y: 120, width: 80, height: 32 } }),
       click: async ({ signal }) => {
         releaseClick();
         await new Promise((resolve, reject) => {
@@ -134,7 +132,7 @@ test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and ca
     notifyActivity: (ref, state) => notifications.push({ ref, state }),
   };
 
-  const engine = new BrowserEngine(bridge, { activity: tracker, artifactDir: path.join(root, ".local", "test-captures") });
+  const engine = new BrowserEngine(bridge, { activity: tracker, artifactDir });
   const read = await engine.read("dsh-browser://edge/1", { sessionId: "s-1" });
 
   // Capture must hide HUD while screenshot runs and restore afterward.
@@ -159,81 +157,11 @@ test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and ca
   assert.equal(tracker.stop({ sessionId: "s-1" }).stopped, true);
   const res = await actPromise;
   assert.equal(res.cancelled, true);
+  assert.equal(res.uncertainStep, 0, "an in-flight click may have reached the page");
   assert.equal(tracker.snapshot({ sessionId: "s-1" }).active.length, 0);
   assert.equal(tracker.snapshot({ sessionId: "s-1" }).recent[0].status, "cancelled");
   assert.equal(notifications.at(-1).state.active, false);
   tracker.close();
-});
-
-test("Applications desktop actions drive ActivityTracker and DesktopOverlay and hide overlay before screenshots", async () => {
-  const tracker = new ActivityTracker();
-  const overlayEvents = [];
-  const overlay = {
-    show: state => overlayEvents.push({ type: "show", ...state }),
-    hide: async sync => overlayEvents.push({ type: "hide", sync: !!sync }),
-    close: () => overlayEvents.push({ type: "close" }),
-  };
-  const app = { ref: "dsh-app://win/1", pid: 100, windowId: "200", started: "1", name: "paint", displayName: "Paint", title: "Canvas", x: 100, y: 50, width: 800, height: 600, minimized: false };
-  const inventory = {
-    resolve: async () => app,
-    ensureWindow: async () => app,
-    showWindow: async () => true,
-  };
-  const tools = new Map([
-    ["get_window_state", { name: "get_window_state", inputSchema: { properties: { pid: { type: "number" }, window_id: { type: "string" }, include_screenshot: { type: "boolean" }, include_accessibility_tree: { type: "boolean" } } } }],
-    ["click", { name: "click", inputSchema: { properties: { pid: { type: "number" }, window_id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, delivery_mode: { type: "string" } } } }],
-  ]);
-  const transport = {
-    tools,
-    connect: async () => {},
-    close: async () => {},
-    call: async (tool, args) => {
-      if (tool === "get_window_state") {
-        return {
-          structuredContent: { snapshot_id: "snap-1", window_bounds: { x: 100, y: 50, w: 800, h: 600 }, screenshot_width: 800, screenshot_height: 600, elements: [] },
-          content: args.include_screenshot ? [{ type: "image", data: Buffer.from("png").toString("base64"), mimeType: "image/png" }] : [],
-        };
-      }
-      return { structuredContent: { effect: "applied", delivery: { delivered_count: 1 } }, content: [] };
-    },
-  };
-
-  const apps = new Applications({
-    home: path.join(root, ".local", "test-apps-overlay"),
-    inventory,
-    activity: tracker,
-    overlay,
-    connect: () => transport,
-  });
-  // Pre-approve cua-driver connection directly so test focuses on desktop visual signaling.
-  apps.connections.set("conn-1", { id: "conn-1", app: app.ref, session: "s-app", candidate: { id: "cua-driver", kind: "desktop", label: "Cua Driver" }, transport });
-
-  const visualRead = await apps.desktop(app.ref, { screenshot: true }, { session: "s-app" });
-  assert.ok(visualRead.snapshot);
-  assert.equal(overlayEvents.some(e => e.type === "hide" && e.sync === true), true, "screenshot read hides overlay synchronously");
-
-  overlayEvents.length = 0;
-  const clickRes = await apps.mouse(app.ref, { snapshot: visualRead.snapshot, steps: [{ action: "click", x: 200, y: 150 }] }, { session: "s-app" });
-  assert.equal(clickRes.status, "completed");
-  const clickShow = overlayEvents.find(e => e.type === "show" && e.click);
-  assert.ok(clickShow, "mouse click sends screen cursor & ripple coordinates to desktop overlay");
-  assert.deepEqual(clickShow.click, { x: 300, y: 200 });
-  assert.deepEqual(clickShow.bounds, { x: 100, y: 50, width: 800, height: 600 });
-  assert.equal(overlayEvents.at(-1).type, "hide");
-  assert.equal(tracker.snapshot({ sessionId: "s-app" }).recent[0].tool, "app_mouse");
-
-  // Foreground operation emits explicit foreground-keep notice on tracker and desktop overlay.
-  const visualRead2 = await apps.desktop(app.ref, { screenshot: true, refresh: true }, { session: "s-app" });
-  apps.ask = async ({ questions }) => ({ answers: [{ id: questions[0].id, selected: ["允许"] }] });
-  overlayEvents.length = 0;
-  const fgRes = await apps.mouse(app.ref, { snapshot: visualRead2.snapshot, foreground: true, steps: [{ action: "click", x: 120, y: 90 }] }, { session: "s-app", agent: {} });
-  assert.equal(fgRes.status, "completed");
-  assert.equal(overlayEvents.some(e => e.type === "show" && /保持此窗口在前台/.test(e.foregroundNotice || "")), true);
-  assert.equal(tracker.snapshot({ sessionId: "s-app" }).recent[0].foregroundRequired, true);
-  assert.match(tracker.snapshot({ sessionId: "s-app" }).recent[0].notice, /保持此窗口在前台/);
-
-  await apps.close();
-  assert.equal(overlayEvents.at(-1).type, "close");
 });
 
 test("ActivityDock supports persistent standby, auto-hide, disable switch, custom style and left icon", async () => {
@@ -272,7 +200,6 @@ test("ActivityDock supports persistent standby, auto-hide, disable switch, custo
       name: "dock-stubs",
       setup(builder) {
         builder.onResolve({ filter: /^react$/ }, () => ({ path: path.join(root, "test", "fixtures", "browser-panel-react.mjs") }));
-        builder.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({ path: path.join(root, "test", "fixtures", "browser-panel-primitives.mjs") }));
       },
     }],
   });
@@ -299,7 +226,7 @@ test("ActivityDock supports persistent standby, auto-hide, disable switch, custo
       value: {
         revision: 2,
         active: [{
-          id: "a1", sessionId: "s1", channel: "desktop", tool: "app_mouse",
+          id: "a1", sessionId: "s1", channel: "app", tool: "app_call",
           targetRef: "dsh-app://win/9", targetLabel: "DeepSeek Docs", targetSublabel: "窗口 · 前台",
           status: "running", action: "点击「API 文档」", detail: "a.docs", stepIndex: 2, stepTotal: 4, progress: 0.42,
           foregroundRequired: true, notice: "前台操控中 · 请保持此窗口在前台，勿切换或遮挡",
@@ -346,7 +273,7 @@ test("ActivityDock supports persistent standby, auto-hide, disable switch, custo
         revision: 3,
         active: [],
         recent: [{
-          id: "f1", sessionId: "s1", channel: "desktop", tool: "app_mouse",
+          id: "f1", sessionId: "s1", channel: "app", tool: "app_call",
           targetLabel: "WeChat", status: "failed", action: "后台输入被拒绝",
           foregroundRequired: true, notice: "前台操控中 · 请保持此窗口在前台",
           startedAt: Date.now() - 1000, endedAt: Date.now(), updatedAt: Date.now(),
@@ -411,4 +338,38 @@ test("installActivity is self-contained and serializable for isolated-world eval
   assert.match(source, /prefers-color-scheme:dark/);
   assert.match(source, /prefers-reduced-motion/);
   assert.match(source, /setHidden/);
+});
+
+test("dock and panel share one non-overlapping activity request per session and pause when hidden", async t => {
+  const previous = globalThis.document;
+  const doc = globalThis.document = new EventTarget();
+  t.after(() => { globalThis.document = previous; });
+  const requests = [];
+  const service = () => ({ activity: ({ sessionId }) => new Promise(resolve => requests.push({ sessionId, resolve })) });
+  const seen = [];
+  const dock = watchActivity(service, "one", value => seen.push(["dock", value.revision]));
+  const panel = watchActivity(service, "one", value => seen.push(["panel", value.revision]));
+  const other = watchActivity(service, "two", () => assert.fail("unmounted listener"));
+  const visibility = hidden => { doc.hidden = hidden; doc.dispatchEvent(new Event("visibilitychange")); };
+  const reply = async (i, revision) => {
+    requests[i].resolve({ ok: true, value: { revision, active: [], recent: [] } });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  visibility(false);
+  assert.deepEqual(requests.map(r => r.sessionId), ["one", "two"]);
+  other();
+  await reply(1, 1);
+  await reply(0, 0);
+  visibility(true);
+  assert.equal(requests.length, 2);
+  visibility(false);
+  await reply(2, 0);
+  assert.deepEqual(seen, [["dock", 0], ["panel", 0]]);
+  dock();
+  visibility(false);
+  await reply(3, 1);
+  assert.deepEqual(seen.at(-1), ["panel", 1]);
+  panel();
+  visibility(false);
+  assert.equal(requests.length, 4);
 });

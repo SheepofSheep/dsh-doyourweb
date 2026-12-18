@@ -4,12 +4,12 @@
 
 # dsh-doyourweb
 
-**Connect DeepSeek Harness directly to your logged-in Chrome / Edge tabs and desktop apps**
+**Use signed-in Chrome and Edge tabs, annotate pages and connect apps in DeepSeek Harness**
 
 Compact page context, batched actions, and live dot-matrix activity feedback so you cut redundant reads while staying in control.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.0-325fc2?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.1-325fc2?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-18794e?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?style=flat-square)](package.json)
 [![Playwright](https://img.shields.io/badge/Playwright-1.64.0-2EAD33?style=flat-square)](package.json)
@@ -23,7 +23,7 @@ Compact page context, batched actions, and live dot-matrix activity feedback so 
 ---
 
 > [!NOTE]
-> **What is new in `0.3.0`**: Adds an action-first **Dot-Matrix live status dock** (`conversation.input.dock`) with a 3×3 animated LED matrix, 24-LED micro progress rail, expandable step timeline, one-click focus/stop takeover, and active-only foreground-keep notices; upgrades the isolated browser HUD with matching dot-matrix visuals, viewport border glow, target highlights, virtual cursor, dual click ripples, and drag paths; and introduces an adaptive-cadence Windows click-through layered overlay for desktop app actions. See [browser workflow and diagnostics](docs/browser-workflow.md#english) and [annotations and app control](docs/annotations-and-apps.md#english).
+> **0.3.1** adds keyboard navigation and shared progress updates. Activity hints omit form values. DSH Computer Use handles desktop clicks, typing and screenshots. DoYourWeb retains app references and MCP / CLI connectors. See the [upgrade guide](docs/annotations-and-apps.md#english).
 
 ## 01 · Overview
 
@@ -31,7 +31,7 @@ Browser tasks often depend on pages you already have open and accounts you are a
 
 The project pairs a **DSH host plugin** with a companion **Manifest V3 extension**. The plugin integrates with DSH's native `@`, `/` menus and sidebar panels; the extension exposes tab metadata and a local debugging relay. Pair once with a six-digit code and the extension reconnects in the background without keeping its popup open.
 
-Both the package and companion extension are currently at **0.3.0**. See [CHANGELOG.md](CHANGELOG.md) for full release notes.
+Both the package and companion extension are currently at **0.3.1**. See [CHANGELOG.md](CHANGELOG.md) for full release notes.
 
 <a id="preview"></a>
 
@@ -84,8 +84,8 @@ Both the package and companion extension are currently at **0.3.0**. See [CHANGE
 | --- | --- |
 | Dot-Matrix status dock | Mounted above the composer with action-first hierarchy, target subline, concurrency count, and elapsed timer; supports `glass`, `minimal`, and `pill` styles, custom icons, compact idle standby, and expandable step timelines. |
 | Isolated browser HUD | Closed Shadow DOM overlay with breathing viewport frame, 3×3 animated dot-matrix emblem, 20-LED micro progress rail, target boxes, virtual cursor, dual click ripples, and drag trajectories; hides automatically during screenshots. |
-| Windows desktop overlay | Click-through layered window showing a matching dot-matrix pill, target window viewfinder, virtual cursor, and click ripples; steps down repaint cadence automatically when steady or waiting for confirmation. |
-| Instant stop &amp; receipts | Stop the active tab or desktop operation anytime from the DSH dock or extension popup (including post-navigation checks); receipts record completed and uncertain effects rather than pretending to roll back. |
+| Keyboard navigation | Use ↑↓ to focus a page. Enter adds it to the draft. With one match, press Enter in search. Esc returns to search, then clears the query. |
+| Stop and inspect | Stop a web action from the dock or extension popup. Receipts distinguish completed steps, steps never dispatched and uncertain effects. |
 
 ### Browser Reading and Batched Actions
 
@@ -114,7 +114,7 @@ Both the package and companion extension are currently at **0.3.0**. See [CHANGE
 | Running app references | Search visible Windows application windows with `@` and cached program icons; binds process start time and window handle to prevent stale references from hitting a new process. |
 | MCP / CLI first | Searches official and community MCP connectors and local CLIs first; supports stdio, Streamable HTTP, custom connectors, and source-backed configuration proposals. |
 | Approval &amp; dependency lock | Approve installations via native DSH questions or local `/apps`; npm locks the full dependency tree before approval and installs from that exact lock with lifecycle scripts disabled. Repeat-install bypass is restricted to reviewed, trusted sources. |
-| Desktop fallback &amp; input | Falls back to Cua Driver MCP when structured tools cannot cover the task. Default reads return bounded control trees without screenshots; live window identity and geometry are verified before dispatch. `app_type` handles text/hotkeys with optional `expect`; `app_mouse` batches up to **8 known-target steps**, with separate approval for foreground input. |
+| DSH Computer Use | Guidance follows the tools visible to the current agent. DSH requests its own approval. The plugin no longer installs a desktop driver or sends desktop input. |
 
 > [!NOTE]
 > **Output budgets**: Browser budgets count JavaScript characters including JSON escaping and metadata. App tool `limit` bounds body text, while status, steps, and image paths are additional. MCP omits duplicate JSON, and CLI stdout/stderr share one body budget. Character counts are not model tokens, and output budgets do not cap DOM traversal time.
@@ -130,7 +130,7 @@ When a page exposes WebMCP tools, the plugin discovers and prefers matching tool
 ### Requirements
 
 - **Node.js 22+** and npm
-- **DeepSeek Harness** (host plugin API checked against `0.2.0-rc.2`)
+- **DeepSeek Harness** (host contracts checked against desktop `0.3.0-rc.3`)
 - **Chrome or Edge 125+** with developer mode available to load an unpacked extension
 
 ### Step 1: Install and Enable the DSH Plugin
@@ -148,7 +148,7 @@ dsh-doyourweb
 **Option B · Build and Install Locally**
 
 ```sh
-git clone --branch ver0.3.0 https://github.com/SheepofSheep/dsh-doyourweb.git
+git clone https://github.com/SheepofSheep/dsh-doyourweb.git
 cd dsh-doyourweb
 npm ci
 npm run build
@@ -201,7 +201,7 @@ The data directory defaults to `<DSH_HOME>/browser-tabs/` (or `~/.dsh/browser-ta
 
 - **Panel settings**: The **Settings** tab controls the live activity dock toggle, persistent standby mode, visual style (`glass` / `minimal` / `pill`), left icon (Dot-Matrix by default, or custom text/emoji/image), and left-navigation visibility/label (blank restores default). Preferences persist in the current DSH client.
 - **Conversation browser access**: Under **Browser → Pages**, enable conversation browser access and select a paired Chrome/Edge window (off by default). The agent can then open new HTTP(S) tabs in that window or search existing tabs by keyword (existing tabs still require selection in DSH's confirmation card). Turning off the switch revokes access granted by this mode while manual `@` references keep working.
-- **Conversation app access**: In `/usecomputer`, choose a window and enable **Allow Agent to use app without @** (off by default; scoped to the current conversation and window; revoked on switch-off, retarget, or plugin restart). The agent calls `app_find` before discovering and connecting an interface, while installation, foreground input, and sensitive actions keep their approval rules.
+- **App connector access** Open `/usecomputer` to allow lookup without `@` in this conversation, optionally limited to one window. Disabling the switch, changing the target or restarting revokes that grant. DSH Computer Use has separate permissions.
 
 After referencing a page, you can ask:
 
@@ -225,7 +225,7 @@ Pass `tab` when multiple tabs are authorized. `observe: "handle"` omits body tex
 
 - **Element annotations**: Open the target DSH conversation and click **Annotate current page** in the extension popup. Switching tabs starts annotation on the active tab; returning to an still-loaded page resumes its draft. Reloading or full navigation starts a new document, so confirm drafts into chat before leaving. Pick an element, write your note, press `Enter` (`Shift+Enter` for newline) or click **Add to chat draft** with an optional crop, then send from chat.
 - **App discovery &amp; calls**: Mention a running program such as `@Unity` and describe the task. DSH runs `app_discover`, `app_connect`, and `app_call`. Connectors outside the catalog can be proposed with official docs or repo sources for human approval.
-- **Desktop fallback**: Use `app_desktop` (backed by upstream Cua Driver without bypassing OS permissions) only when structured MCP/CLI tools cannot cover the task. Default reads return bounded control trees without screenshots; pass `screenshot: true` for visual grounding, then batch up to 8 `app_mouse` actions without intermediate captures. Missing windows and repeated unchanged inspections return `stop: true`. See [docs/annotations-and-apps.md](docs/annotations-and-apps.md#english).
+- **For GUI tasks** Enable Computer Use in the DSH built-in plugin settings and choose a supported agent preset. Reference the window and describe the task. Review and stop native actions in DSH.
 
 <details>
 <summary>Tool example: read a page, then extract a short result list</summary>
@@ -284,20 +284,20 @@ flowchart LR
     Bridge <-->|"Origin check and pairing token"| Extension
     Extension <-->|"Tab inventory and debugger"| Tabs
     Engine -->|"Snapshots, receipts, PNG paths"| Host
-    Host --> Apps["App discovery, approval and desktop overlay"]
+    Host --> Apps["App lookup and connector approval"]
     Apps --> Structured["Official / community MCP and CLI"]
-    Apps --> Desktop["Cua Driver desktop fallback"]
+    UI -.->|"Target hints, separate approval"| Native["DSH Computer Use"]
 ```
 
 | Layer | Technology |
 | --- | --- |
 | DSH host plugin | Node.js 22+, JavaScript ESM, Cordis integration |
-| Native client UI | React, DSH UI primitives (sidebar panel &amp; Dot-Matrix dock) |
+| Native client UI | React, DSH client slots (sidebar panel &amp; Dot-Matrix dock) |
 | Browser engine | Playwright Core 1.64.0, Chrome DevTools Protocol |
 | Site tools | `document.modelContext`, Ajv 8.20.0 schema validation |
 | Local bridge | WebSocket (`ws`), Zod validation |
 | Browser extension | Manifest V3, `chrome.tabs`, `chrome.debugger`, closed Shadow DOM HUD |
-| App &amp; desktop control | Official MCP SDK 1.32.1, stdio / Streamable HTTP, literal CLI argv, Windows GDI+ layered overlay |
+| App connectors | MCP SDK 1.32.1, stdio / Streamable HTTP and literal CLI argv |
 | Build &amp; checks | esbuild, Node.js test runner, GitHub Actions |
 
 <details>
@@ -318,7 +318,7 @@ src/
   annotations.js       Isolated element picker and acknowledged chat drafts
   diagnostics.js       Bounded in-memory diagnostic log
   network.js           Opt-in network request metadata capture
-  apps/                App inventory, MCP/CLI discovery & approval, Cua Driver, and overlay.js
+  apps/                Windows app inventory, MCP / CLI discovery, approvals and calls
   manage.js            Local application and connector management UI
   webmcp.js            WebMCP discovery, routing, validation, and invocation
   grants.js            Conversation-scoped tab authorization
@@ -364,7 +364,7 @@ CI runs unit tests on Windows and Linux plus isolated headless Chromium integrat
 
 ### Roadmap
 
-Version `0.3.0` ships the Dot-Matrix live activity dock, unified browser/desktop visual overlays, element annotations, and MCP/CLI-first app control. Upcoming work focuses on broader real-world desktop app compatibility and connector configuration UX, with no fixed release dates promised. Report bugs or discuss ideas in [Issues](https://github.com/SheepofSheep/dsh-doyourweb/issues).
+Future work focuses on tab search, annotations and reliable multi-step web tasks.
 
 ### FAQ
 
@@ -392,7 +392,7 @@ Do not enable both the npm copy and a local development copy of the plugin at on
 <details>
 <summary>What are the current limitations?</summary>
 
-The companion extension is loaded unpacked rather than from a browser web store, and Firefox/Safari are not supported. Host API compatibility has been verified against DSH `0.2.0-rc.2`; other versions and native UI flows require their own verification.
+The companion extension is loaded unpacked rather than from a browser web store, and Firefox/Safari are not supported. Host API compatibility has been verified against DSH `0.3.0-rc.3`; other versions and native UI flows require their own verification.
 
 </details>
 

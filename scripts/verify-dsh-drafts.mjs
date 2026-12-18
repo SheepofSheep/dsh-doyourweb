@@ -32,7 +32,7 @@ export async function verifyDraftInput(bundle, root) {
     await page.addScriptTag({ content: testSource });
     await page.addScriptTag({ content: helper.outputFiles[0].text });
     const result = await page.evaluate(() => {
-      const module = window.factory(id => { if (!(id in window.deps)) throw new Error(id); return window.deps[id]; });
+      const module = window.factory(id => { id = id.replace(/\/client$/, ""); if (!(id in window.deps)) throw new Error(id); return window.deps[id]; });
       let submissions = 0;
       if (typeof module.SessionInputShell !== "function") throw new Error("DSH conversation factory did not expose a SessionInputShell constructor");
       const shell = new module.SessionInputShell({ inputTriggers: () => undefined, defaultSink: () => { submissions++; } });
