@@ -12,7 +12,7 @@ const host = await build({ entryPoints: ["src/host.js"], outfile: "lib/host.js",
 
 const client = await build({ entryPoints: ["src/client-entry.js"], bundle: true, write: false,
   platform: "browser", format: "cjs", target: "es2022",
-  external: ["react", "@deepseek-ai/dsh-client-ui-primitives"] });
+  external: ["react"] });
 
 for (const file of host.outputFiles) await writeFile(file.path, file.contents);
 await writeFile("lib/client.js", `window.__ModuleLoader__.load({id:${JSON.stringify(PACKAGE)},factory:(require)=>{\nvar module={exports:{}};var exports=module.exports;\n${client.outputFiles[0].text}\nreturn module.exports;}});\n`);

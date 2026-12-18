@@ -1,7 +1,7 @@
 {
   "name": "dsh-doyourweb",
-  "version": "0.3.0",
-  "description": "Browser tabs, element annotations and MCP/CLI-first desktop app control for DeepSeek Harness",
+  "version": "0.3.1",
+  "description": "Browser tabs, element annotations and MCP/CLI app connectors with native Computer Use guidance for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/SheepofSheep/dsh-doyourweb.git" },
@@ -35,7 +35,7 @@
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-ui-input-trigger"
       ],
-      "external": ["react", "@deepseek-ai/dsh-client-ui-primitives"]
+      "external": ["react"]
     }
   },
   "scripts": {

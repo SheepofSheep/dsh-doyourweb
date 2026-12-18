@@ -19,7 +19,7 @@ async function closePort(server) { await new Promise(resolve => server.close(res
 
 const root = new Context();
 const tools = new Map();
-root.provide("tools", { register(definition) { tools.set(definition.name, definition); } });
+root.provide("tools", { get: (name, agent) => agent?.nativeTool === name ? { name } : undefined, register(definition) { tools.set(definition.name, definition); } });
 let rejectRegistration = process.argv[3] === "failed-activation";
 root.provide("typert", { register() {
   if (rejectRegistration) { rejectRegistration = false; throw new Error("Test registration failure"); }
@@ -35,7 +35,10 @@ try {
     const firstApp = { ref: "dsh-app://11111111-1111-4111-8111-111111111111/aaaaaaaaaaaaaaaaaaaaaaaa", name: "Editor", title: "Example document" };
     const secondApp = { ref: "dsh-app://11111111-1111-4111-8111-111111111111/bbbbbbbbbbbbbbbbbbbbbbbb", name: "Viewer", title: "Example page" };
     let available = [firstApp, secondApp], lastSignal, started;
-    Applications.prototype.list = async () => available;
+    Applications.prototype.list = async function () {
+      for (const item of available) this.inventory.known.set(item.ref, item);
+      return available;
+    };
     Applications.prototype.discover = async (ref, options) => { lastSignal = options.signal; return { app: ref }; };
     Applications.prototype.connect = async () => ({ status: "pending_approval", plan: "example-plan" });
     Applications.prototype.call = async (ref, args, execution) => {
@@ -45,9 +48,6 @@ try {
         started();
       });
       return { app: ref };
-    };
-    Applications.prototype.desktop = Applications.prototype.type = Applications.prototype.mouse = async (ref, _args, execution) => {
-      lastSignal = execution.signal; return { app: ref };
     };
     const fiber = root.plugin(plugin); await fiber.await();
     const service = root.get("browserTabs"), agent = { session: { id: "application-session" } }, other = { session: { id: "other-session" } };
@@ -65,16 +65,24 @@ try {
     await assert.rejects(find(other), /Enable application access/);
     await assert.rejects(call(firstApp.ref, other), /not authorized/);
     await assert.rejects(call(secondApp.ref), /not authorized/);
-    for (const name of ["app_discover", "app_desktop", "app_type", "app_mouse"]) {
-      const args = { app: firstApp.ref, ...(name === "app_type" ? { snapshot: "fixture", text: "Example" } : {}),
-        ...(name === "app_mouse" ? { snapshot: "fixture", steps: [{ action: "click", x: 1, y: 1 }] } : {}) };
-      assert.deepEqual(await tools.get(name).execute(args, { agent }), { app: firstApp.ref });
-    }
+    for (const name of ["app_desktop", "app_type", "app_mouse"]) assert.equal(tools.has(name), false);
+    assert.match(tools.get("app_discover").description, /Computer Use/);
+    assert.deepEqual(await tools.get("app_discover").execute({ app: firstApp.ref }, { agent }), { app: firstApp.ref });
     assert.deepEqual(await tools.get("app_connect").execute({ app: firstApp.ref, connector: "needs-approval" }, { agent }),
       { status: "pending_approval", plan: "example-plan" }, "application scope does not bypass connector approval");
     const plain = { id: "plain", source: { kind: "user" }, content: [{ type: "text", text: "Read the selected program" }] };
     const prepared = await root.waterfall("agent/pre-step", { agent, messages: [plain] }, () => Promise.resolve({ kind: "enter", messages: [plain] }));
-    assert.match(JSON.stringify(prepared.messages), new RegExp(firstApp.ref));
+    const prompt = JSON.stringify(prepared.messages);
+    assert.match(prompt, new RegExp(firstApp.ref));
+    assert.match(prompt, /Computer Use/);
+    assert.doesNotMatch(prompt, /app_desktop|app_mouse|app_type|cua_run_code/);
+    assert.match(prompt, /Example document/);
+    assert.doesNotMatch(prompt, /Example page/);
+    for (const [nativeTool, expected] of [["cua_run_code", /cua_run_code/], ["run_code", /tools\.cua/]]) {
+      const actor = { ...agent, nativeTool };
+      const routed = await root.waterfall("agent/pre-step", { agent: actor, messages: [plain] }, () => Promise.resolve({ kind: "enter", messages: [plain] }));
+      assert.match(JSON.stringify(routed.messages), expected);
+    }
     await call(firstApp.ref);
     const firstSignal = lastSignal;
     await service.setAppAccess({ ...setting, app: secondApp.ref, enabled: true });

@@ -29,11 +29,10 @@ export function describeBrowserStep(step = {}, meta = {}) {
       return { action: target ? `点击「${target}」` : "点击元素", badge: "点击", detail: cleanDetail, op };
     case "fill": {
       const len = typeof step.value === "string" ? step.value.length : 0;
-      const preview = meta.sensitive ? "••••" : len ? clip(step.value.replace(/\s+/g, " "), 24) : "";
       return {
         action: target ? `在「${target}」输入文本` : "输入文本",
         badge: meta.sensitive ? "输入密码" : `输入 ${len} 字`,
-        detail: preview || cleanDetail,
+        detail: meta.sensitive ? "••••" : `共 ${len} 字`,
         op,
       };
     }
@@ -52,7 +51,7 @@ export function describeBrowserStep(step = {}, meta = {}) {
     }
     case "navigate": {
       const host = hostOf(step.value);
-      return { action: `跳转至 ${host}`, badge: "跳转", detail: clip(step.value || "", 80), op };
+      return { action: `跳转至 ${host}`, badge: "跳转", detail: "", op };
     }
     case "back":
       return { action: "返回上一页", badge: "后退", detail: "", op };
@@ -76,56 +75,6 @@ export function describeBrowserStep(step = {}, meta = {}) {
     }
     default:
       return { action: `执行 ${clip(step.op || "操作", 24)}`, badge: clip(step.op || "操作", 12), detail: cleanDetail, op };
-  }
-}
-
-export function describeDesktopStep(tool, args = {}, meta = {}) {
-  const target = clip(meta.targetName || args.element?.name || args.element_token || "", 32);
-  const point = Number.isFinite(args.x) && Number.isFinite(args.y) ? `(${Math.round(args.x)}, ${Math.round(args.y)})` : "";
-  const op = tool || "act";
-  switch (tool) {
-    case "get_window_state":
-    case "get_app_state":
-      return {
-        action: args.include_screenshot ? "截取应用画面与控件" : "读取窗口控件树",
-        badge: args.include_screenshot ? "截屏读取" : "读取控件",
-        detail: args.query ? `筛选 ${clip(args.query, 24)}` : "",
-        op,
-      };
-    case "screenshot":
-      return { action: "截取应用窗口画面", badge: "截屏", detail: "", op };
-    case "click":
-      return { action: target ? `点击「${target}」` : "点击目标位置", badge: "点击", detail: target ? "" : point, op };
-    case "double_click":
-      return { action: target ? `双击「${target}」` : "双击目标位置", badge: "双击", detail: target ? "" : point, op };
-    case "right_click":
-      return { action: target ? `右键「${target}」` : "右键点击位置", badge: "右键", detail: target ? "" : point, op };
-    case "drag": {
-      const from = Number.isFinite(args.from_x) && Number.isFinite(args.from_y) ? `(${Math.round(args.from_x)}, ${Math.round(args.from_y)})` : "";
-      const to = Number.isFinite(args.to_x) && Number.isFinite(args.to_y) ? `(${Math.round(args.to_x)}, ${Math.round(args.to_y)})` : "";
-      return { action: "拖拽窗口内容", badge: "拖拽", detail: from && to ? `${from} → ${to}` : "", op };
-    }
-    case "scroll": {
-      const dirMap = { up: "向上", down: "向下", left: "向左", right: "向右" };
-      const dir = dirMap[args.direction] || "滚动";
-      return { action: `${dir}滚动窗口`, badge: `${dir}滚动`, detail: point, op };
-    }
-    case "type_text": {
-      const len = typeof args.text === "string" ? args.text.length : 0;
-      return { action: target ? `在「${target}」输入 ${len} 字` : `输入文本 (${len} 字)`, badge: `输入 ${len} 字`, detail: target ? "" : point, op };
-    }
-    case "set_value": {
-      const len = typeof args.value === "string" ? args.value.length : 0;
-      return { action: target ? `设置「${target}」内容` : `设置控件值 (${len} 字)`, badge: "填入值", detail: "", op };
-    }
-    case "press_key":
-      return { action: `按键 ${clip(args.key || "", 24)}`, badge: clip(args.key || "按键", 16), detail: target || point, op };
-    case "hotkey": {
-      const chord = Array.isArray(args.keys) ? args.keys.join(" + ") : "";
-      return { action: `组合键 ${clip(chord, 28)}`, badge: clip(chord || "组合键", 20), detail: target || point, op };
-    }
-    default:
-      return { action: `执行 ${clip(tool || "桌面操作", 28)}`, badge: clip(tool || "操作", 14), detail: target || point, op };
   }
 }
 

@@ -6,7 +6,7 @@
 
 输入 `/browser`、点击左导航“浏览器”，或选择右侧“开始”页的“浏览器 · DoYourWeb”，都可以打开面板。点击面板上方的“连接设置”才会打开配对网页。“设置”可以隐藏左侧栏入口、修改其名称，保存后立即生效，并保留在当前 DSH 客户端；隐藏入口不影响命令和开始页。
 
-“使用教程”提供连接、引用、批注的示意图，并说明 CDP、WebMCP、MCP/CLI、桌面回退和诊断的工作方式。示意图不读取真实路径、配对码或用户页面。
+“使用教程”提供连接、引用、批注的示意图，并说明 CDP、WebMCP、MCP/CLI、DSH 自动电脑操作和诊断的工作方式。示意图不读取真实路径、配对码或用户页面。
 
 点 DSH 左导航的“浏览器”，在当前会话右侧查看“网页”“应用”和“打开日志”。点击网页或应用会追加到当前输入草稿，保留已有文字、引用和附件；`@` 菜单仍可使用。写好任务后由你发送。没有打开会话时，可以查看列表和连接设置。
 
@@ -16,7 +16,7 @@
 
 0.2.0 可将当前说明“暂存”到待加入队列；选择另一元素时也保留上一条未完成说明。队列中的“编辑”恢复该条，“删除”只移除本页暂存条目；收起、收纳和连接重附着会保留队列。批注绑定选定时的会话，切到其他会话不能误加入；切回原会话后继续。确认“加入聊天草稿”后移出本页队列，聊天草稿中的内容由 DSH 编辑，不承诺从浮窗撤回。整个过程不自动发送。
 
-侧栏页签支持方向键、Home 与 End；无搜索结果可清除搜索，载入失败可重试。长标题悬停可查看全文，图标加载失败使用统一的网页/应用图标。引用卡显示原文字符数，展开后保留完整内容；字符数是展示信息，不表示 token 数或节省量。
+网页搜索支持标题、网址和浏览器名。按 ↑↓ 聚焦结果，回车加入草稿，Esc 返回搜索框。仅一条匹配时可直接在搜索框按回车。侧栏页签支持方向键、Home 与 End；无搜索结果可清除搜索，载入失败可重试。长标题悬停可查看全文，图标加载失败使用统一的网页/应用图标。引用卡显示原文字符数，展开后保留完整内容；字符数是展示信息，不表示 token 数或节省量。
 
 README 的浏览器面板图由当前组件使用已安装 DSH 的 React/UI 图元及示例数据渲染；它不是完整 DSH 宿主截图。批注图来自真实组件与本地测试页；连接页图来自真实页面与示例配对请求。
 
@@ -76,7 +76,7 @@ Open DoYourWeb in the browser toolbar and select **Stop current page operation**
 
 Use `/browser`, **Browser** in DSH's left navigation, or **浏览器 · DoYourWeb** on the right sidebar's start page to open the panel. **Pages**, **Apps**, **Diagnostics**, **Connection tutorial** and **Settings** share the panel. Selecting a page or app appends a reference to the current draft, preserving text, references and attachments. The `@` menu remains available; the human sends the draft. Without an open conversation, the panel can still list objects and open setup.
 
-Only **Connection settings** opens the pairing webpage. Settings can hide or rename the left navigation entry and persist in the current DSH client. Hiding the entry leaves `/browser` and the start page available. The tutorial uses authored illustrations without real paths or pairing information, and explains CDP, WebMCP, MCP/CLI, desktop fallback and diagnostics.
+Only **Connection settings** opens the pairing webpage. Settings can hide or rename the left navigation entry and persist in the current DSH client. Hiding the entry leaves `/browser` and the start page available. The tutorial uses authored illustrations without real paths or pairing information, and explains CDP, WebMCP, MCP/CLI, native DSH Computer Use and diagnostics.
 
 Page/app context, annotations and explicitly referenced logs display as expandable chips. This changes presentation only; the original serialized model context remains intact.
 

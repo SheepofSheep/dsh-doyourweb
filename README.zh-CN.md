@@ -4,12 +4,12 @@
 
 # dsh-doyourweb
 
-**让 DeepSeek Harness 直接连接你已登录的 Chrome / Edge 页面与本地桌面应用**
+**在 DeepSeek Harness 里引用已登录的 Chrome / Edge 标签页，批注网页并连接应用**
 
 用精简的页面上下文、批量操作与实时微点阵状态反馈，减少重复读取，同时把控制权留在你手里。
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.0-325fc2?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.1-325fc2?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-18794e?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?style=flat-square)](package.json)
 [![Playwright](https://img.shields.io/badge/Playwright-1.64.0-2EAD33?style=flat-square)](package.json)
@@ -23,7 +23,7 @@
 ---
 
 > [!NOTE]
-> **`0.3.0` 新变化**：新增动词优先的**微点阵仪（Dot-Matrix）实时操控状态栏**（挂载至 `conversation.input.dock`，带 3×3 动态点阵、24 颗微灯珠进度轨、可展开步骤时间线、一键定位/停止接管及仅活跃态生效的前台保持提示）；同步升级浏览器隔离世界 HUD（点阵状态胶囊、呼吸边框、元素框选、虚拟指针、双层点击波纹与拖拽轨迹），并新增自适应帧率的 Windows 点击穿透桌面覆盖层。详情见[浏览器工作流与诊断](docs/browser-workflow.md)和[批注与应用控制](docs/annotations-and-apps.md)。
+> **0.3.1** 支持键盘选页，侧栏与状态栏共享进度。网页表单的填写内容不再出现在操作提示中。桌面点击、输入和截图改由 DSH「自动电脑操作」负责，插件保留应用引用与 MCP / CLI 连接器。详见[升级说明](docs/annotations-and-apps.md)。
 
 ## 01 · 项目定位
 
@@ -31,7 +31,7 @@
 
 项目由 **DSH 主机插件**和配套的 **Manifest V3 浏览器扩展**两部分构成：插件负责接入 DSH 原生 `@`、`/` 菜单与侧边栏，扩展负责提供标签页信息与本地调试通道。完成一次六位码配对后，扩展会在后台自动重连，不必一直开着弹窗。
 
-当前包与扩展版本均为 **0.3.0**，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前包与扩展版本均为 **0.3.1**，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 <a id="preview"></a>
 
@@ -84,8 +84,8 @@
 | --- | --- |
 | 微点阵实时状态栏 | 挂载在输入框上方，按动词优先展示当前动作、目标、并发数与耗时；支持 `glass` / `minimal` / `pill` 风格与自定义图标，空闲时收窄待命，可展开步骤时间线。 |
 | 浏览器隔离 HUD | 在封闭 Shadow DOM 内绘制呼吸边框、3×3 动态点阵与 20 颗微灯珠进度轨、目标框选、虚拟指针、双层点击波纹及拖拽轨迹；截图时自动隐藏。 |
-| Windows 桌面覆盖层 | 点击穿透分层窗口，同步展示微点阵状态胶囊、窗口取景框、虚拟光标与点击波纹；静止或等待确认时自动降频，避免高负载空转。 |
-| 随时停止与不确定回执 | 可在 DSH 状态栏或浏览器扩展弹窗随时中止当前标签页或桌面操作（含导航后校验）；回执保留已完成步骤与可能不确定的副作用。 |
+| 键盘选页 | 在搜索框按 ↑↓ 选页，回车加入草稿。只有一个结果时可直接回车。Esc 返回搜索框，再按一次清空搜索。 |
+| 停止与回执 | 从状态栏或扩展弹窗停止网页操作，回执区分已完成、尚未发送和结果不确定的步骤。 |
 
 ### 浏览器读取与批量操作
 
@@ -114,7 +114,7 @@
 | Windows 窗口引用 | `@` 搜索运行中的 Windows 窗口并显示程序图标；绑定进程启动时间与窗口句柄，防止旧引用误控新进程。 |
 | MCP / CLI 优先连接 | 默认查找官方或社区 MCP 与本地 CLI，支持 stdio、Streamable HTTP、自定义连接器和带来源的配置提议。 |
 | 安装与依赖锁审批 | 通过 DSH 原生提问或 `/apps` 本地页面批准；npm 在审批前锁定完整依赖树，安装时复用同一锁并禁用生命周期脚本；关闭重复询问仅限已审阅且信任的来源。 |
-| 桌面回退与键鼠控制 | 结构化接口不适用时回退至 Cua Driver MCP，默认读取有限控件树、按需截图，实时校验窗口身份与位置尺寸。`app_type` 支持文本与组合键及一次 `expect` 校验；`app_mouse` 单次最多执行 **8 步**操作，前台输入需单独确认。 |
+| DSH 自动电脑操作 | 按当前会话可用工具提示原生入口。界面操作由 DSH 独立授权。插件不再下载桌面驱动或接管键鼠。 |
 
 > [!NOTE]
 > **关于输出预算**：浏览器预算按 JavaScript 字符计算（含 JSON 转义与元数据）；应用工具的 `limit` 限制正文，状态、步骤和图片路径另计。MCP 不重复返回相同 JSON，CLI 的 stdout 与 stderr 共用正文预算。字符数不等于模型 token 数，预算也不限制 DOM 遍历耗时。
@@ -130,7 +130,7 @@
 ### 环境要求
 
 - **Node.js 22+** 与 npm
-- **DeepSeek Harness**（插件主机 API 已对照 `0.2.0-rc.2` 检查兼容性）
+- **DeepSeek Harness**（宿主契约已在桌面版 `0.3.0-rc.3` 验证）
 - **Chrome 或 Edge 125+**（允许开启开发者模式加载解压扩展）
 
 ### 第一步：安装并启用 DSH 插件
@@ -148,7 +148,7 @@ dsh-doyourweb
 **方式 B · 本地构建安装**
 
 ```sh
-git clone --branch ver0.3.0 https://github.com/SheepofSheep/dsh-doyourweb.git
+git clone https://github.com/SheepofSheep/dsh-doyourweb.git
 cd dsh-doyourweb
 npm ci
 npm run build
@@ -201,7 +201,7 @@ npm run build
 
 - **面板设置**：在面板「设置」页可实时调整操控状态栏开关、常驻待命方式、外观风格（`glass` / `minimal` / `pill`）与左侧图标（默认微点阵，也支持自定义文字、Emoji 或图片），并可开关或重命名左侧导航入口（留空恢复为「浏览器」）。设置保存在当前 DSH 客户端。
 - **会话浏览器访问**：在 **浏览器 → 网页** 开启当前会话的浏览器访问并选定已配对窗口（默认关闭）。开启后，Agent 可在选定窗口新开 HTTP(S) 网页或按关键词搜索已有标签页（使用已有标签前需在 DSH 确认卡选定）。关闭开关即撤销该模式授予的权限，手动 `@` 引用继续有效。
-- **会话应用免 `@` 授权**：在 `/usecomputer` 选定目标窗口并开启**「允许 Agent 无需 @ 使用应用」**（默认关闭，仅限当前会话与选定窗口，更换目标、关闭开关或重启插件后撤销）。Agent 会先用 `app_find` 获取目标，再发现并连接接口；连接器安装、前台输入和敏感操作仍按原规则审批。
+- **应用连接器授权** 在 `/usecomputer` 开启当前会话免 `@` 查找，可限定一个窗口。关闭、更换目标或重启插件会撤销此授权。DSH 自动电脑操作有独立的授权设置。
 
 引用页面后，你可以这样下达任务：
 
@@ -225,7 +225,7 @@ npm run build
 
 - **元素批注**：在 DSH 打开目标会话，点浏览器扩展弹窗的**「批注当前页面」**。切换标签页可从同一入口开启新页批注，回到仍未刷新的原页面可继续编辑；刷新或整页导航会开始新文档，需要保留的内容请在离开前加入草稿。选元素并写完说明后按 `Enter`（`Shift+Enter` 换行）或点「加入聊天草稿」，可附局部截图，回到聊天确认发送。
 - **应用发现与调用**：输入 `@Unity` 等运行中的程序名并描述任务。Agent 依次调用 `app_discover`、`app_connect` 与 `app_call`；目录外连接器可附官方文档或仓库来源提议，同样需要你确认。
-- **桌面回退**：仅当结构化接口无法覆盖任务时调用 `app_desktop`（基于 DSH computer-use 同源的 Cua Driver，不绕过系统权限）。默认只读控件树、不截图；需要视觉定位时传 `screenshot: true`，随后用 `app_mouse` 批量操作（最多 8 步，中间不自动截屏）。桌面读取会尝试启动所选程序并在重读后操作，反复读取无变化时返回 `stop: true`。更多限制见[批注与应用控制文档](docs/annotations-and-apps.md)。
+- **需要操作界面时** 在 DSH 内置插件配置中启用「自动电脑操作」，选择支持它的 Agent 预设。引用窗口并描述任务即可。请在 DSH 查看与停止原生操作。
 
 <details>
 <summary>工具调用示例：读取页面并提取简短结果列表</summary>
@@ -284,20 +284,20 @@ flowchart LR
     Bridge <-->|"来源校验与配对令牌"| Extension
     Extension <-->|"标签页信息与调试接口"| Tabs
     Engine -->|"快照、回执、PNG 路径"| Host
-    Host --> Apps["应用发现、审批与桌面覆盖层"]
+    Host --> Apps["应用发现与连接器审批"]
     Apps --> Structured["官方 / 社区 MCP 与 CLI"]
-    Apps --> Desktop["Cua Driver 桌面回退"]
+    UI -.->|"目标提示，单独授权"| Native["DSH 自动电脑操作"]
 ```
 
 | 层级 | 技术栈 |
 | --- | --- |
 | DSH 主机插件 | Node.js 22+、JavaScript ESM、Cordis 集成 |
-| 原生客户端 UI | React、DSH UI primitives（侧栏面板与微点阵状态栏） |
+| 原生客户端 UI | React、DSH 客户端插槽（侧栏面板与微点阵状态栏） |
 | 浏览器引擎 | Playwright Core 1.64.0、Chrome DevTools Protocol |
 | 网站工具 | `document.modelContext`、Ajv 8.20.0 参数校验 |
 | 本地桥接 | WebSocket（`ws`）、Zod 校验 |
 | 浏览器扩展 | Manifest V3、`chrome.tabs`、`chrome.debugger`、封闭 Shadow DOM HUD |
-| 应用与桌面控制 | 官方 MCP SDK 1.32.1、stdio / Streamable HTTP、无 shell 字符串 CLI、Windows GDI+ 分层覆盖层 |
+| 应用连接器 | MCP SDK 1.32.1、stdio / Streamable HTTP、CLI 参数数组 |
 | 构建与测试 | esbuild、Node.js 内置测试运行器、GitHub Actions |
 
 <details>
@@ -318,7 +318,7 @@ src/
   annotations.js       隔离元素选取与批注草稿送达
   diagnostics.js       有界本地内存诊断日志
   network.js           按需网络请求元数据采集
-  apps/                应用枚举、MCP/CLI 发现审批、Cua Driver 与 overlay.js 桌面覆盖层
+  apps/                Windows 窗口枚举、MCP / CLI 发现、审批和调用
   manage.js            本机应用与连接器管理页面
   webmcp.js            WebMCP 工具发现、路由、校验与调用
   grants.js            按会话管理标签页授权
@@ -364,7 +364,7 @@ CI 覆盖 Windows / Linux 单元测试及 Linux 隔离无头 Chromium 集成测�
 
 ### Roadmap
 
-`0.3.0` 已落地微点阵实时运行提示、三端视觉同步、页面批注与 MCP/CLI 优先的应用控制。后续工作聚焦更多真实桌面应用的实机兼容验证与连接器配置体验，暂不承诺具体发布时间。欢迎在 [Issues](https://github.com/SheepofSheep/dsh-doyourweb/issues) 反馈问题或讨论需求。
+后续重点是标签页检索、批注与多步网页操作的可靠性。
 
 ### 常见问题
 
@@ -392,7 +392,7 @@ CI 覆盖 Windows / Linux 单元测试及 Linux 隔离无头 Chromium 集成测�
 <details>
 <summary>当前有哪些已知限制？</summary>
 
-浏览器扩展目前以解压目录形式加载，尚未上架扩展商店；暂不支持 Firefox 与 Safari。主机 API 已对照 DSH `0.2.0-rc.2` 核对，其他版本与原生界面流程仍需各自验证。
+浏览器扩展目前以解压目录形式加载，尚未上架扩展商店；暂不支持 Firefox 与 Safari。主机 API 已对照 DSH `0.3.0-rc.3` 核对，其他版本与原生界面流程仍需各自验证。
 
 </details>
 

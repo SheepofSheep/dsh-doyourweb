@@ -226,27 +226,23 @@ export class BrowserEngine {
   }
 
   async inspectLocator(locator) {
-    if (!locator) return {};
-    const out = {};
-    if (typeof locator.boundingBox === "function") {
-      try {
-        const rect = await locator.boundingBox({ timeout: 350 });
-        if (rect && rect.width > 0 && rect.height > 0) out.rect = rect;
-      } catch {}
+    if (!locator?.evaluate) return {};
+    try {
+      const info = await locator.evaluate(node => {
+        const sensitive = node.localName === "input" && node.type === "password";
+        const name = (node.getAttribute("aria-label") || node.labels?.[0]?.innerText || node.getAttribute("placeholder")
+          || node.getAttribute("title") || (node.isContentEditable ? "" : node.innerText || node.textContent) || "").replace(/\s+/g, " ").trim().slice(0, 36);
+        if (window !== window.top) return { name, sensitive, framed: true };
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { name, sensitive, rect: { x, y, width, height } };
+      }, undefined, { timeout: 350 });
+      // Child-frame rectangles need Playwright's main-frame coordinate transform.
+      const rect = info.framed ? await locator.boundingBox({ timeout: 350 }) : info.rect;
+      return { targetName: info.name, sensitive: info.sensitive, rect: rect?.width > 0 && rect.height > 0 ? rect : undefined };
+    } catch {
+      // A missing HUD target must not prevent the action's own auto-wait.
+      return {};
     }
-    if (typeof locator.evaluate === "function") {
-      try {
-        const info = await locator.evaluate(node => {
-          const name = (node.getAttribute?.("aria-label") || node.getAttribute?.("placeholder")
-            || node.getAttribute?.("title") || node.innerText || node.textContent || "").replace(/\s+/g, " ").trim().slice(0, 36);
-          const sensitive = node.localName === "input" && String(node.type || "").toLowerCase() === "password";
-          return { name, sensitive };
-        }, undefined, { timeout: 350 });
-        if (info?.name) out.targetName = info.name;
-        if (info?.sensitive) out.sensitive = true;
-      } catch {}
-    }
-    return out;
   }
 
   async withPage(ref, operation, signal, active = false, pageAccess, meta = {}) {
@@ -580,10 +576,11 @@ export class BrowserEngine {
           let toInfo = {};
           if (!["navigate", "back", "forward", "scroll"].includes(step.op)) {
             target = this.locator(page, step);
-            if (hud || run) targetInfo = await this.inspectLocator(target);
             if (step.op === "drag") {
               destination = this.locator(page, { ref: step.toRef, selector: step.toSelector, frame: step.frame });
-              if (hud || run) toInfo = await this.inspectLocator(destination);
+            }
+            if ((hud || run) && step.op !== "wait" && step.op !== "extract") {
+              [targetInfo, toInfo] = await Promise.all([this.inspectLocator(target), this.inspectLocator(destination)]);
             }
           }
           const stepDesc = describeBrowserStep(step, { targetName: targetInfo.targetName, toName: toInfo.targetName, sensitive: targetInfo.sensitive });
@@ -618,6 +615,7 @@ export class BrowserEngine {
               toast: step.op === "scroll" ? stepDesc.action : step.op === "press" ? stepDesc.badge : "",
             });
           }
+          checkpoint(signal);
           if (step.op === "navigate") {
             await invoke(() => page.goto(step.value, { waitUntil: "domcontentloaded", signal }));
           } else if (step.op === "back") await invoke(() => page.goBack({ waitUntil: "domcontentloaded", signal }));
