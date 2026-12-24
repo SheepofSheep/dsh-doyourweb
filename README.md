@@ -9,7 +9,7 @@
 Compact page context, batched actions, and live dot-matrix activity feedback so you cut redundant reads while staying in control.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.1-325fc2?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.2-325fc2?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-18794e?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?style=flat-square)](package.json)
 [![Playwright](https://img.shields.io/badge/Playwright-1.64.0-2EAD33?style=flat-square)](package.json)
@@ -23,7 +23,7 @@ Compact page context, batched actions, and live dot-matrix activity feedback so 
 ---
 
 > [!NOTE]
-> **0.3.1** adds keyboard navigation and shared progress updates. Activity hints omit form values. DSH Computer Use handles desktop clicks, typing and screenshots. DoYourWeb retains app references and MCP / CLI connectors. See the [upgrade guide](docs/annotations-and-apps.md#english).
+> **0.3.2** adds automatic session access to existing and new web tabs, URL reuse, duplicate action checks and synchronized click feedback.
 
 ## 01 · Overview
 
@@ -31,7 +31,7 @@ Browser tasks often depend on pages you already have open and accounts you are a
 
 The project pairs a **DSH host plugin** with a companion **Manifest V3 extension**. The plugin integrates with DSH's native `@`, `/` menus and sidebar panels; the extension exposes tab metadata and a local debugging relay. Pair once with a six-digit code and the extension reconnects in the background without keeping its popup open.
 
-Both the package and companion extension are currently at **0.3.1**. See [CHANGELOG.md](CHANGELOG.md) for full release notes.
+Both the package and companion extension are currently at **0.3.2**. See [CHANGELOG.md](CHANGELOG.md) for full release notes.
 
 <a id="preview"></a>
 
@@ -200,7 +200,7 @@ The data directory defaults to `<DSH_HOME>/browser-tabs/` (or `~/.dsh/browser-ta
 | `@page` / `@app` | Inserts open tabs or running Windows windows into the chat draft; files, folders, and conversations each show 3 expandable previews. |
 
 - **Panel settings**: The **Settings** tab controls the live activity dock toggle, persistent standby mode, visual style (`glass` / `minimal` / `pill`), left icon (Dot-Matrix by default, or custom text/emoji/image), and left-navigation visibility/label (blank restores default). Preferences persist in the current DSH client.
-- **Conversation browser access**: Under **Browser → Pages**, enable conversation browser access and select a paired Chrome/Edge window (off by default). The agent can then open new HTTP(S) tabs in that window or search existing tabs by keyword (existing tabs still require selection in DSH's confirmation card). Turning off the switch revokes access granted by this mode while manual `@` references keep working.
+- **Conversation browser access** is off by default. Enable it to authorize all current and future regular HTTP(S) tabs across connected windows for this session. Optionally restrict access to one window. Switching off preserves manual `@` grants.
 - **App connector access** Open `/usecomputer` to allow lookup without `@` in this conversation, optionally limited to one window. Disabling the switch, changing the target or restarting revokes that grant. DSH Computer Use has separate permissions.
 
 After referencing a page, you can ask:

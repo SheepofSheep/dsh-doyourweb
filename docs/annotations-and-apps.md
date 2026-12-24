@@ -2,7 +2,7 @@
 
 本地 HTML：在 Chrome / Edge 扩展详情中开启“允许访问文件网址”，重新加载扩展后，已打开的 `file://` 页面会出现在 `@` 菜单，可读取、操作和批注。该开关由浏览器管理。
 
-本指南对应 `0.3.1`。浏览器控制支持 Chrome 和 Edge。插件的应用引用列表目前仅支持 Windows。
+本指南对应 `0.3.2`。浏览器控制支持 Chrome 和 Edge。插件的应用引用列表目前仅支持 Windows。
 
 ## 本地试用
 
@@ -95,7 +95,7 @@ MCP 或 CLI 调用超时后，先通过同一连接读取状态。插件保留�
 
 ## English
 
-Version `0.3.1` supports installation from npm as `dsh-doyourweb`, or from a locally built project directory. Fully exit DSH from the system tray, restart it, and reload the Chrome/Edge extension after an upgrade. Do not run two plugin copies on the same port. `/apps` opens the local manager; `/browser` opens the browser panel; select **Connection settings** inside it to open pairing.
+Version `0.3.2` supports installation from npm as `dsh-doyourweb`, or from a locally built project directory. Fully exit DSH from the system tray, restart it, and reload the Chrome/Edge extension after an upgrade. Do not run two plugin copies on the same port. `/apps` opens the local manager; `/browser` opens the browser panel; select **Connection settings** inside it to open pairing.
 
 **Annotations:** open the target DSH conversation, then choose “批注当前页面” in the extension popup. The same entry works after switching tabs and resumes a draft on the original loaded page. Add comments to the chat draft before reloading or navigating away. Pick an element, write a comment and press Enter or click “加入聊天草稿” to append it with an optional cropped image. Press Enter in chat to send. Shift+Enter inserts a newline. If several DSH conversations are open, the popup can reuse an existing tab binding for one of those conversations. If none match, keep one destination conversation open or use `browser_annotate` from the destination conversation. Metadata includes URL, selector, selected computed styles, visible text and bounds. Cross-origin frame selection and document-root Shadow DOM selectors are limited. Image attachments require an image-capable model.
 

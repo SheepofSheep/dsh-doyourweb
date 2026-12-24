@@ -467,7 +467,14 @@ export class BrowserBridge extends EventEmitter {
         reject(error);
         return;
       }
-      if (method === "chrome.debugger.sendCommand") this.emit("commandSent", tabRef(profile.id, params[0].tabId), command);
+      if (method === "chrome.debugger.sendCommand") {
+        const ref = tabRef(profile.id, params[0].tabId);
+        this.emit("commandSent", ref, command);
+        if (command === "Input.dispatchMouseEvent" && params[2]?.type === "mousePressed") {
+          const { x, y } = params[2];
+          this.emit("mousePressed", ref, x, y);
+        }
+      }
     });
   }
 
@@ -484,6 +491,39 @@ export class BrowserBridge extends EventEmitter {
       return { profile: profile.id, windowId, browser: profile.browser, profileLabel: profile.sourceId.slice(0, 8),
         activeTitle: tabs.find(tab => tab.active)?.title, tabCount: tabs.length };
     }));
+  }
+
+  watchPopups(ref) {
+    const { profile, tabId } = this.resolve(ref);
+    const before = profile.tabs;
+    const urls = [];
+    const listen = (owner, source, method, params) => {
+      if (owner === profile && source.tabId === tabId && method === "Page.windowOpen") urls.push(params.url);
+    };
+    this.on("debuggerEvent", listen);
+    return {
+      stop: () => this.off("debuggerEvent", listen),
+      collect: async () => {
+        if (!urls.length) return;
+        const result = await this.request(profile, "dsh.collectPopups", [tabId, urls]).catch(() => undefined);
+        const ids = result?.ids || [];
+        const candidates = () => [...profile.tabs.values()].filter(tab => !before.has(tab.id)
+          && tab.windowId === before.get(tabId)?.windowId && (ids.includes(tab.id) || urls.includes(tab.url)));
+        if (!candidates().length) {
+          await new Promise(resolve => {
+            const finish = () => {
+              clearTimeout(timer);
+              this.off("inventoryChanged", check);
+              resolve();
+            };
+            const check = () => { if (candidates().length) finish(); };
+            const timer = setTimeout(finish, 1200);
+            this.on("inventoryChanged", check);
+          });
+        }
+        return { opened: urls.length, closed: result?.closed || 0, refs: candidates().map(tab => tab.ref) };
+      },
+    };
   }
 
   async openTab(profile, windowId, url) {

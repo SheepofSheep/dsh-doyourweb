@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { sessionWebUrl } from "../extension/protocol.js";
 import { clip } from "./output.js";
 
@@ -7,33 +6,35 @@ export class SessionBrowserAccess {
     this.bridge = bridge;
     this.maxSessions = maxSessions;
     this.sessions = new Map();
+    this.opening = new Map();
     this.onInventory = profileId => {
       const profile = bridge.profiles.get(profileId);
       for (const [sessionId, scope] of this.sessions) {
-        if (scope.profile !== undefined) {
-          if (scope.profile !== profileId) continue;
-          if (!profile?.windows.has(scope.windowId)) this.clear(sessionId);
-          else for (const [ref, grant] of scope.grants) {
-            const tab = profile.tabs.get(grant.tabId);
-            if (!this.eligible(scope, tab, profileId)) {
-              grant.controller.abort(new Error("The browser tab left the authorized window or web pages"));
-              scope.grants.delete(ref);
-            }
-          }
-          continue;
-        }
-        // Unpinned session mode: keep the switch on across window changes, only revoke tabs that left.
-        for (const [ref, grant] of scope.grants) {
-          if (grant.profile !== profileId) continue;
-          const tab = profile?.tabs.get(grant.tabId);
-          if (!this.eligible(scope, tab, profileId)) {
-            grant.controller.abort(new Error("The browser tab left the authorized window or web pages"));
-            scope.grants.delete(ref);
-          }
-        }
+        if (scope.profile !== undefined && scope.profile !== profileId) continue;
+        if (scope.profile && !profile?.windows.has(scope.windowId)) this.clear(sessionId);
+        else this.sync(scope, profileId);
       }
     };
     bridge.on("inventoryChanged", this.onInventory);
+  }
+
+  sync(scope, profileId) {
+    if (!scope.enabled) return;
+    const tabs = this.bridge.profiles.get(profileId)?.tabs;
+    for (const [ref, grant] of scope.grants) {
+      if (grant.profile === profileId && !this.eligible(scope, tabs?.get(grant.tabId), profileId)) {
+        grant.controller.abort(new Error("The browser tab left the authorized scope"));
+        scope.grants.delete(ref);
+      }
+    }
+    for (const tab of tabs?.values() || []) {
+      if (scope.grants.has(tab.ref) || !this.eligible(scope, tab, profileId)) continue;
+      const controller = new AbortController();
+      scope.grants.set(tab.ref, { profile: profileId, tabId: tab.id, controller, signal: controller.signal, assertUrl: value => {
+        controller.signal.throwIfAborted();
+        if (!sessionWebUrl(value, this.bridge.port)) throw new Error("Browser access in this conversation is limited to regular HTTP/HTTPS pages without credentials");
+      } });
+    }
   }
 
   close() {
@@ -70,6 +71,7 @@ export class SessionBrowserAccess {
       this.clear(sessionId);
       if (enabled || profile !== undefined) {
         this.sessions.set(sessionId, { enabled, profile, windowId, grants: new Map(), controller: new AbortController() });
+        for (const id of this.bridge.profiles.keys()) this.sync(this.sessions.get(sessionId), id);
         while (this.sessions.size > this.maxSessions) this.clear(this.sessions.keys().next().value);
       }
     }
@@ -108,83 +110,50 @@ export class SessionBrowserAccess {
     return profile?.windows.has(best.windowId) ? { profile, windowId: best.windowId } : undefined;
   }
 
-  async authorize(kind, value, { agent, signal }, ask) {
+  async authorize(kind, value, { agent, signal, newTab = false }) {
     const scope = this.sessions.get(agent.session.id);
-    if (!scope?.enabled) {
-      throw new Error("Ask the user to enable browser access in the Browser sidebar for this conversation. They can also select an existing tab with @.");
-    }
-    const scopeSignal = scope.controller.signal;
-    signal = signal ? AbortSignal.any([signal, scopeSignal]) : scopeSignal;
+    if (!scope?.enabled) throw new Error("Ask the user to enable browser access in the Browser sidebar for this conversation. They can also select an existing tab with @.");
+    signal = signal ? AbortSignal.any([signal, scope.controller.signal]) : scope.controller.signal;
     signal.throwIfAborted();
-    let profile, tab;
-    if (kind === "open") {
-      const target = this.pickOpenTarget(scope);
-      if (!target) {
-        throw new Error("No connected browser window is available. Connect the DoYourWeb extension in the Browser sidebar or select a tab with @.");
-      }
-      profile = target.profile;
-      const url = sessionWebUrl(value, this.bridge.port);
-      if (!url) throw new Error("browser_open requires a regular HTTP/HTTPS URL without credentials or a DoYourWeb management address");
-      tab = await this.bridge.openTab(profile, target.windowId, url.href);
-    } else {
-      const profiles = scope.profile !== undefined
-        ? [this.bridge.profiles.get(scope.profile)].filter(p => p?.windows.has(scope.windowId))
-        : [...this.bridge.profiles.values()].filter(p => p.windows.size > 0);
-      if (!profiles.length) {
-        throw new Error("No connected browser window is available. Connect the DoYourWeb extension in the Browser sidebar or select a tab with @.");
-      }
+    const describe = tab => ({ tab: tab.ref, title: clip(tab.title || "", 128), url: clip(tab.url, 512) });
+    const tabs = [];
+    for (const profile of this.bridge.profiles.values()) {
+      for (const tab of profile.tabs.values()) if (scope.grants.has(tab.ref)) tabs.push(tab);
+    }
+    if (kind === "find") {
       const keywords = value.trim().normalize("NFKC").toLowerCase().split(/\s+/);
-      const candidates = [];
-      for (const owner of profiles) {
-        for (const item of owner.tabs.values()) {
-          if (!this.eligible(scope, item, owner.id)) continue;
-          const text = `${item.title || ""} ${item.url}`.normalize("NFKC").toLowerCase();
-          if (keywords.every(keyword => text.includes(keyword))) candidates.push({ profile: owner, tab: item });
-        }
-      }
-      if (!candidates.length) return { status: "no_match", message: "No matching web page in connected browser windows. Try the page's title or site name, or ask the user to select it with @." };
-      if (candidates.length > 6) return { status: "refine", message: "Too many matching tabs. Use a more specific page title or site name." };
-      if (!ask) return { status: "use_reference", message: "Native tab confirmation is unavailable. Ask the user to select the tab with @." };
-      const id = randomUUID();
-      const choices = candidates.map(({ tab: item }, index) => ({
-        label: `${index + 1}. ${clip(item.title || new URL(item.url).hostname, 120)}`,
-        description: clip(item.url, 200),
-      }));
-      let answer;
-      try {
-        answer = await ask({ agent, signal, questions: [{ id, header: "选择网页", question: "允许本会话访问哪个标签页？",
-          options: [...choices, { label: "不授权" }] }] });
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!["NO_PROVIDER", "DELEGATED_CALLER"].includes(error.code)) throw error;
-        return { status: "use_reference", message: "Native tab confirmation is unavailable. Ask the user to select the tab with @." };
-      }
-      signal.throwIfAborted();
-      const selected = answer?.answers?.find(answer => answer.id === id)?.selected;
-      const index = selected?.length === 1 ? choices.findIndex(choice => choice.label === selected[0]) : -1;
-      if (index < 0) return { status: "denied" };
-      const chosen = candidates[index];
-      profile = chosen.profile;
-      const shown = chosen.tab;
-      const current = await this.bridge.request(profile, "dsh.tabState", [shown.id]);
-      signal.throwIfAborted();
-      tab = profile.tabs.get(shown.id);
-      if ([current, tab].some(item => item?.url !== shown.url || item?.title !== shown.title
-        || item?.windowId !== shown.windowId || item?.revision !== shown.revision)) {
-        return { status: "changed", message: "The selected tab changed during confirmation. Ask for a fresh selection." };
-      }
+      const matches = tabs.filter(tab => {
+        const text = (tab.title + " " + tab.url).normalize("NFKC").toLowerCase();
+        return keywords.every(keyword => text.includes(keyword));
+      });
+      if (!matches.length) return { status: "no_match" };
+      if (matches.length > 1) return { status: "ambiguous", count: matches.length, matches: matches.slice(0, 6).map(describe) };
+      return { status: "authorized", ...describe(matches[0]) };
     }
+    const url = sessionWebUrl(value, this.bridge.port);
+    if (!url) throw new Error("browser_open requires a regular HTTP/HTTPS URL without credentials or a DoYourWeb management address");
+    const target = this.pickOpenTarget(scope);
+    if (!target) throw new Error("No connected browser window is available.");
+    const { profile, windowId } = target;
+    const existing = !newTab && tabs.find(tab => tab.url === url.href);
+    if (existing) {
+      await this.bridge.focus(existing.ref);
+      signal.throwIfAborted();
+      if (!scope.grants.has(existing.ref)) throw new Error("The matching tab left the authorized scope.");
+      return { status: "authorized", ...describe(existing), reused: true };
+    }
+    const key = JSON.stringify([profile.id, windowId, url.href]);
+    let pending = !newTab && this.opening.get(key);
+    if (!pending) {
+      pending = this.bridge.openTab(profile, windowId, url.href);
+      if (!newTab) this.opening.set(key, pending);
+    }
+    let tab;
+    try { tab = await pending; }
+    finally { if (this.opening.get(key) === pending) this.opening.delete(key); }
     signal.throwIfAborted();
-    if (this.bridge.profiles.get(profile.id) !== profile || !this.eligible(scope, tab, profile.id)) {
-      throw new Error("The browser tab or window changed. Check DoYourWeb before retrying.");
-    }
-    if (!scope.grants.has(tab.ref)) {
-      const controller = new AbortController();
-      scope.grants.set(tab.ref, { profile: profile.id, tabId: tab.id, controller, signal: controller.signal, assertUrl: value => {
-        controller.signal.throwIfAborted();
-        if (!sessionWebUrl(value, this.bridge.port)) throw new Error("Browser access in this conversation is limited to regular HTTP/HTTPS pages without credentials");
-      } });
-    }
-    return { status: "authorized", tab: tab.ref, title: clip(tab.title || "", 128), url: clip(tab.url, 512) };
+    this.sync(scope, profile.id);
+    if (this.bridge.profiles.get(profile.id) !== profile || !scope.grants.has(tab.ref)) throw new Error("The browser tab or window changed. Check DoYourWeb before retrying.");
+    return { status: "authorized", ...describe(tab) };
   }
 }

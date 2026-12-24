@@ -125,7 +125,7 @@ try {
     await restarted.dispose();
     console.log("PASS: application access scopes tools, preserves approvals and manual references, cancels on revoke and resets on restart.");
   } else if (process.argv[3] === "session-access") {
-    let bridge, answer, readSignal, navigationRevision = 1;
+    let bridge, readSignal;
     const start = BrowserBridge.prototype.start;
     BrowserBridge.prototype.start = async function () { bridge = this; return start.call(this); };
     WebMCP.prototype.list = async () => ({ supported: false, tools: [] });
@@ -134,7 +134,7 @@ try {
       options.pageAccess?.assertUrl("https://example.org/");
       return { tab: ref, scoped: !!options.pageAccess };
     };
-    root.provide("userQuestions", { ask: request => answer(request) });
+
     const fiber = root.plugin(plugin); await fiber.await();
     const browser = root.get("browserTabs");
     const agent = { session: { id: "scoped-session" } }, other = { session: { id: "other-session" } };
@@ -149,15 +149,14 @@ try {
     let openedCount = 0;
     bridge.request = async (_profile, method, args) => {
       assert.equal(_profile, profile);
+      if (method === "dsh.focus") { assert.deepEqual(args, [opened.id]); return {}; }
       if (method === "dsh.openTab") {
         assert.deepEqual(args, [7, opened.url]);
         openedCount++;
         profile.tabs.set(opened.id, opened);
         return { tabId: opened.id };
       }
-      assert.equal(method, "dsh.tabState");
-      assert.deepEqual(args, [1]);
-      return { ...existing, revision: navigationRevision };
+      assert.fail(method);
     };
     const read = tools.get("browser_read"), open = tools.get("browser_open"), find = tools.get("browser_find");
     const inspect = (tab, actor = agent) => read.execute({ tab, mode: "dom" }, { agent: actor });
@@ -172,50 +171,42 @@ try {
       await assert.rejects(open.execute({ url }, { agent }), /regular HTTP\/HTTPS URL/);
     }
     assert.equal(openedCount, 0);
-    assert.deepEqual(await open.execute({ url: opened.url }, { agent }), { status: "authorized", tab: opened.ref, title: opened.title, url: opened.url });
+    const [first, second] = await Promise.all([1, 2].map(() => open.execute({ url: opened.url }, { agent })));
+    assert.equal(first.tab, opened.ref);
+    assert.equal(second.tab, opened.ref);
+    assert.equal(openedCount, 1);
     assert.deepEqual(await inspect(opened.ref), { tab: opened.ref, scoped: true });
     await assert.rejects(inspect(opened.ref, other), /No browser tab is authorized/);
-    await assert.rejects(inspect(existing.ref), /not referenced by the user/);
-    answer = async ({ questions: [question] }) => {
-      assert.deepEqual(question.options.map(option => option.description).filter(Boolean), [existing.url, similar.url]);
-      assert.notEqual(question.options[0].label, question.options[1].label, "same-title tabs must be distinguishable");
-      return { answers: [{ id: question.id, selected: [], custom: question.options[0].label }] };
-    };
-    assert.deepEqual(await find.execute({ query: "notes" }, { agent }), { status: "denied" });
-    await assert.rejects(inspect(existing.ref), /not referenced by the user/);
-    answer = async ({ questions: [question] }) => ({ answers: [{ id: question.id, selected: [question.options[0].label] }] });
-    navigationRevision = 2;
-    assert.equal((await find.execute({ query: "notes" }, { agent })).status, "changed");
-    navigationRevision = 1;
-    assert.deepEqual(await find.execute({ query: "notes" }, { agent }), { status: "authorized", tab: existing.ref, title: existing.title, url: existing.url });
     assert.deepEqual(await inspect(existing.ref), { tab: existing.ref, scoped: true });
-    await assert.rejects(inspect(similar.ref), /not referenced by the user/);
+    assert.deepEqual(await inspect(similar.ref), { tab: similar.ref, scoped: true });
+    const choices = await find.execute({ query: "notes" }, { agent });
+    assert.deepEqual(choices.matches.map(item => item.tab), [existing.ref, similar.ref]);
+    assert.equal((await find.execute({ query: "other-notes" }, { agent })).tab, similar.ref);
     await assert.rejects(inspect(outside.ref), /not referenced by the user/);
 
     const manual = { id: "manual-open-tab", source: { kind: "user" }, content: [{ type: "text", text: opened.ref }] };
     await root.waterfall("agent/pre-step", { agent, messages: [manual] }, () => Promise.resolve({ kind: "enter", messages: [manual] }));
     await inspect(existing.ref);
     const scopedSignal = readSignal;
-    let choose, prompted;
-    const dialog = new Promise(resolve => { prompted = resolve; });
-    answer = async ({ questions: [question] }) => new Promise(resolve => {
-      choose = () => resolve({ answers: [{ id: question.id, selected: [question.options[0].label] }] });
-      prompted();
-    });
-    const confirmation = find.execute({ query: "notes" }, { agent });
-    await dialog;
     assert.equal((await browser.setAccess({ ...setting, enabled: false })).enabled, false);
-    choose();
-    await assert.rejects(confirmation, /access for this conversation changed/);
     assert.equal(scopedSignal.aborted, true);
     await assert.rejects(inspect(existing.ref), /not referenced by the user/);
     assert.deepEqual(await inspect(opened.ref), { tab: opened.ref, scoped: false }, "manual grants survive revocation");
     // Direct one-switch mode: enabling without selecting a specific window works across connected windows.
     assert.equal((await browser.setAccess({ sessionId: agent.session.id, enabled: true })).enabled, true);
-    assert.deepEqual(await open.execute({ url: opened.url }, { agent }), { status: "authorized", tab: opened.ref, title: opened.title, url: opened.url });
+    assert.equal((await open.execute({ url: opened.url }, { agent })).reused, true);
+    assert.equal(openedCount, 1);
+    assert.equal((await inspect(outside.ref)).scoped, true);
+    const added = { ...outside, id: 5, ref: ref(5) };
+    profile.tabs.set(5, added);
+    bridge.emit("inventoryChanged", profile.id);
+    assert.equal((await inspect(added.ref)).scoped, true);
+    profile.tabs.delete(5);
+    bridge.emit("inventoryChanged", profile.id);
+    assert.equal(readSignal.aborted, true);
     assert.equal((await browser.setAccess({ sessionId: agent.session.id, enabled: false })).enabled, false);
     await fiber.dispose();
-    console.log("PASS: session browser tools scope new tabs and native tab selections and preserve manual references.");
+    console.log("PASS: session browser tools scope current and future tabs and preserve manual references.");
   } else if (process.argv[3] === "multi-tab-default") {
     let bridge;
     const start = BrowserBridge.prototype.start;
@@ -253,7 +244,7 @@ try {
     profile.tabs.delete(second.id);
     assert.deepEqual(await read.execute({ mode: "dom" }, { agent }), { tab: third.ref });
     // Explicit unauthorized tab still rejects.
-    await assert.rejects(read.execute({ tab: first.ref, mode: "dom" }, { agent }), /not referenced by the user/);
+    await assert.rejects(read.execute({ tab: ref(99), mode: "dom" }, { agent }), /not referenced by the user/);
     // Manual @ citation updates recency immediately.
     profile.tabs.set(second.id, second);
     const manual = { id: "cite-first", source: { kind: "user" }, content: [{ type: "text", text: first.ref }] };

@@ -160,7 +160,7 @@ test("default body root uses .first() when available; query pre-checks count for
   const missingObsAct = await engine.act("tab", {
     snapshot: readForMissingObs.snapshot,
     observation: { query: "AbsentAfterAction" },
-    steps: [{ op: "click", selector: "#btn-1" }],
+    steps: [{ op: "click", repeat: true, selector: "#btn-1" }],
   });
   assert.equal(missingObsAct.completed.length, 1);
   assert.match(missingObsAct.readError, /No element matched query/);
@@ -210,6 +210,9 @@ test("ordinary post-dispatch failure persists the receipt and never replays", as
   const recovered = await engine.read("tab");
   assert.equal(recovered.lastAction.actionId, result.actionId);
   assert.equal(recovered.lastAction.failure.dispatch, "sent");
+  const retry = await engine.act("tab", { snapshot: recovered.snapshot, steps: [{ op: "click", ref: "e1" }] });
+  assert.equal(retry.duplicateOf, result.actionId);
+  assert.equal((await engine.read("tab")).lastAction.mayHaveLateEffects, true);
   assert.equal(clicks, 1);
   assert.equal(bridge.listenerCount("commandSent"), 0);
 });
@@ -258,7 +261,7 @@ test("post-action scope stays explicit, and missing scope cannot fall back to bo
   assert.match(result.readError, /disappeared/);
   assert.equal((await engine.read("tab")).lastAction.readError, true);
   read = await engine.read("tab", { selector: "#panel" });
-  await engine.act("tab", { snapshot: read.snapshot, steps: [{ op: "click", ref: "e1" }] });
+  await engine.act("tab", { snapshot: read.snapshot, steps: [{ op: "click", repeat: true, ref: "e1" }] });
   assert.deepEqual(scopes.at(-1), { selector: "xpath=/html/body", depth: 8 });
   assert.deepEqual(scopes[1], { selector: "#gone", depth: 3 });
 });
@@ -280,7 +283,7 @@ test("one final expectation preserves actions across matched, unmet and error ou
     [{ kind: "value", selector: "input", value: "wrong" }, "unmet"], [{ kind: "url", value: "https://example.com/" }, "matched"],
     [{ kind: "visible", selector: "#result", timeout: 1 }, "unmet"]]) {
     const read = await engine.read("tab");
-    const result = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", expect, steps: [{ op: "click", ref: "e1" }] });
+    const result = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", expect, steps: [{ op: "click", repeat: true, ref: "e1" }] });
     assert.equal(result.expectation.status, status);
     assert.equal(result.completed.length, 1);
     assert.equal((await engine.read("tab")).lastAction.expectation.status, status);
@@ -327,7 +330,7 @@ test("a minimum-budget recovery keeps twelve completed steps and both post-actio
   const engine = new BrowserEngine({ page: async () => page });
   const read = await engine.read("tab");
   const result = await engine.act("tab", { snapshot: read.snapshot, observation: { selector: "#gone" },
-    expect: { kind: "text", selector: "#result", value: "Saved" }, steps: Array.from({ length: 12 }, () => ({ op: "click", ref: "e1" })) });
+    expect: { kind: "text", selector: "#result", value: "Saved" }, steps: Array.from({ length: 12 }, () => ({ op: "click", repeat: true, ref: "e1" })) });
   assert.equal(result.completed.length, 12);
   assert.equal(result.expectation.status, "error");
   assert.ok(result.readError);

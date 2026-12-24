@@ -174,6 +174,50 @@ try {
     const pageAccess = access.get(agent.session.id).get(opened.tab);
     const result = await engine.read(opened.tab, { pageAccess }, pageAccess.signal);
     assert.match(result.content, /Browser test/);
+    const reused = await access.authorize("open", openedUrl, { agent });
+    assert.equal(reused.reused, true);
+    assert.equal(reused.tab, opened.tab);
+    await created.evaluate(() => {
+      document.body.innerHTML = '<form><input id="q"><button id="submit">Find</button></form><button id="search">猫</button><button id="popup">Popup</button><a target="_blank" href="/activity">Link</a>';
+      window.calls = 0;
+      window.submits = 0;
+      document.querySelector("form").onsubmit = event => { event.preventDefault(); window.submits++; };
+      document.querySelector("#search").onclick = () => window.calls++;
+      document.querySelector("#popup").onclick = () => window.open("/activity-next", "_blank");
+    });
+    const act = async steps => {
+      const read = await engine.read(opened.tab, { pageAccess });
+      return engine.act(opened.tab, { snapshot: read.snapshot, sessionId: agent.session.id, pageAccess,
+        allowedTab: ref => access.get(agent.session.id).has(ref), steps, observe: "summary" });
+    };
+    const search = { op: "click", selector: "#search" };
+    const once = await act([search, search]);
+    assert.equal(once.effect, "duplicate");
+    assert.equal(once.completed.length, 1);
+    for (let i = 0; i < 3; i++) assert.equal((await act([search])).duplicateOf, once.actionId);
+    assert.equal(await created.evaluate(() => window.calls), 1);
+    await act([{ ...search, repeat: true }]);
+    assert.equal(await created.evaluate(() => window.calls), 2);
+    const enter = { op: "press", selector: "#q", value: "Enter" };
+    const cat = { op: "fill", selector: "#q", value: "猫" };
+    assert.equal((await act([cat, enter])).effect, "unverified");
+    assert.equal((await act([cat, { op: "click", selector: "#submit" }])).effect, "duplicate");
+    assert.equal(await created.evaluate(() => window.submits), 1);
+    await act([{ ...cat, value: "狗" }, enter]);
+    assert.equal(await created.evaluate(() => window.submits), 2);
+    const popupPage = browser.waitForEvent("page");
+    const popup = await act([{ op: "click", selector: "#popup" }, search]);
+    const child = await popupPage;
+    assert.equal(popup.effect, "new_tab", JSON.stringify(popup));
+    assert.equal(popup.completed.length, 1);
+    assert.ok(popup.nextTab, JSON.stringify(popup));
+    await child.close();
+    const count = browser.pages().length;
+    const link = await act([{ op: "click", selector: "a" }]);
+    assert.equal(link.navigated, true, JSON.stringify(link));
+    assert.equal(created.url(), fixtureUrl + "/activity");
+    assert.equal(browser.pages().length, count);
+    console.log("PASS: duplicate cat searches suppressed, explicit repeat, popup handoff and same-tab blank link.");
     access.set({ sessionId: agent.session.id, enabled: false });
     assert.equal(pageAccess.signal.aborted, true);
     console.log("PASS: a session opens a real tab in the selected Chromium window, reads it over CDP, and revokes access on disable.");
@@ -300,7 +344,7 @@ try {
   let failedClick;
   try {
     failedClick = await engine.act(tab.ref, { snapshot: beforeFailure.snapshot, observe: "summary", steps: [
-      { op: "click", selector: "#save" }, { op: "click", selector: "#save" },
+      { op: "click", repeat: true, selector: "#save" }, { op: "click", selector: "#save" },
     ] });
   } finally { engine.locator = originalLocator; bridge.off("commandSent", onSent); }
   assert.ok(dispatched.includes("Input.dispatchMouseEvent"), "receipt evidence must use a real extension input dispatch");
@@ -309,13 +353,13 @@ try {
   assert.equal(await page.evaluate(() => window.saveClicks), 1, "a failed post-input wait cannot replay the click or continue the batch");
   assert.equal((await engine.read(tab.ref)).lastAction.actionId, failedClick.actionId);
   const scopedRead = await engine.read(tab.ref, { selector: "main" });
-  const scopedResult = await engine.act(tab.ref, { snapshot: scopedRead.snapshot, steps: [{ op: "click", selector: "#save" }],
+  const scopedResult = await engine.act(tab.ref, { snapshot: scopedRead.snapshot, steps: [{ op: "click", repeat: true, selector: "#save" }],
     observation: { selector: "main", depth: 4 }, expect: { kind: "text", selector: "#out", value: "Saved DSH", timeout: 1000 } });
   assert.equal(scopedResult.expectation.status, "matched");
   assert.equal(scopedResult.completed.length, 1);
   assert.equal(scopedResult.content.includes("Navigation remains available"), false);
   const unmetRead = await engine.read(tab.ref);
-  const unmet = await engine.act(tab.ref, { snapshot: unmetRead.snapshot, observe: "summary", steps: [{ op: "click", selector: "#save" }],
+  const unmet = await engine.act(tab.ref, { snapshot: unmetRead.snapshot, observe: "summary", steps: [{ op: "click", repeat: true, selector: "#save" }],
     expect: { kind: "visible", selector: "#missing-result", timeout: 20 } });
   assert.equal(unmet.expectation.status, "unmet");
   assert.equal(unmet.completed.length, 1, "final-check timeout cannot erase the click");
@@ -355,7 +399,7 @@ try {
     const replies = [];
     try {
       const read = await engine.read(tab.ref, { selector: "#efficiency" }); replies.push(read);
-      const acted = await engine.act(tab.ref, { snapshot: read.snapshot, steps, ...(scoped ? {
+      const acted = await engine.act(tab.ref, { snapshot: read.snapshot, steps: steps.map(step => step.op === "click" && scoped ? { ...step, repeat: true } : step), ...(scoped ? {
         observation: { selector: "#efficiency" }, expect: { kind: "text", selector, value: expected, timeout: 1000 },
       } : {}) }); replies.push(acted);
       assert.equal(acted.completed.length, steps.length, JSON.stringify(acted));
@@ -468,10 +512,15 @@ try {
   assert.equal(soft.completed.length, 2, JSON.stringify(soft));
   await page.goto(fixtureUrl);
   const stopRead = await engine.read(tab.ref);
+  const pressed = new Promise(resolve => bridge.once("mousePressed", (ref, x, y) => resolve({ ref, x, y })));
+  const saveBox = await page.locator("#save").boundingBox();
   const stopping = engine.act(tab.ref, { snapshot: stopRead.snapshot, observe: "summary", steps: [
     { op: "click", selector: "#save" }, { op: "wait", selector: "#never", timeout: 8000 }, { op: "fill", selector: "#name", value: "must not run" },
   ] });
   await page.locator("[data-dsh-activity]").waitFor();
+  const point = await Promise.race([pressed, stopping.then(() => { throw new Error("No mouse press received"); })]);
+  assert.equal(point.ref, tab.ref);
+  assert.ok(Math.abs(point.x - saveBox.x - saveBox.width / 2) < 1 && Math.abs(point.y - saveBox.y - saveBox.height / 2) < 1);
   assert.equal(await page.evaluate(() => document.querySelector("[data-dsh-activity]").shadowRoot), null);
   if (process.env.DSH_TEST_ARTIFACTS) {
     await mkdir(process.env.DSH_TEST_ARTIFACTS, { recursive: true });
@@ -486,6 +535,25 @@ try {
   assert.equal(stopped.cancelled, true, JSON.stringify(stopped));
   assert.ok(stopped.completed.length <= 1); assert.equal(await page.locator("#name").inputValue(), "");
   assert.equal(await page.locator("[data-dsh-activity]").count(), 0, "stopping removes the activity indicator");
+  const quickRead = await engine.read(tab.ref);
+  const quick = await engine.act(tab.ref, { snapshot: quickRead.snapshot, observe: "summary",
+    steps: [{ op: "click", repeat: true, selector: "#save" }] });
+  assert.equal(quick.completed.length, 1);
+  const overlay = page.locator("[data-dsh-activity]");
+  assert.equal(await overlay.count(), 1, "a quick click can finish painting after the action returns");
+  if (process.env.DSH_TEST_ARTIFACTS) {
+    await page.screenshot({ path: path.join(process.env.DSH_TEST_ARTIFACTS, "browser-press.png") });
+  }
+  const originalHud = await overlay.elementHandle();
+  const followUp = await engine.read(tab.ref);
+  const checked = await engine.act(tab.ref, { snapshot: followUp.snapshot, observe: "summary",
+    steps: [{ op: "wait", selector: "#save", state: "visible" }] });
+  assert.equal(checked.completed.length, 1);
+  assert.equal(await overlay.count(), 1);
+  assert.ok(await originalHud.evaluate(node => node === document.querySelector("[data-dsh-activity]")),
+    "consecutive operations reuse the indicator without restarting its entrance");
+  await overlay.waitFor({ state: "detached", timeout: 3500 });
+  console.log("PASS: consecutive operations share one HUD and it fades out after idle.");
   for (const [expect, status] of [
     [{ kind: "text", selector: "#status", value: "Saved", timeout: 1500 }, "matched"],
     [{ kind: "value", selector: "#value", value: "saved", timeout: 1500 }, "matched"],

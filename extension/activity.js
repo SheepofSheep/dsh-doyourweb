@@ -2,6 +2,7 @@
 // Stopping an operation belongs to DSH's status dock or the extension popup, outside
 // the page's hit-testing and navigation lifetime.
 export function installActivity(initialState = {}) {
+  if (window.__dshActivity?.resume(initialState)) return;
   window.__dshActivity?.close();
   if (!document.documentElement) return;
 
@@ -23,7 +24,7 @@ export function installActivity(initialState = {}) {
       --warning:#a45e0f;--warning-glow:rgba(164,94,15,.28);--error:#c22d3d;--error-glow:rgba(194,45,61,.28);
       --pill-badge-start:#325fc2;--pill-badge-end:#4d6bfe;
       --shadow:0 12px 32px rgba(15,23,42,.14),0 2px 6px rgba(15,23,42,.08);
-      --active:var(--accent);--active-glow:var(--accent-glow);
+      --active:#287aff;--active-glow:rgba(23,119,255,.48);
       --ease-out-expo:cubic-bezier(.22,1,.36,1);
       --ease-spring:cubic-bezier(.34,1.38,.64,1);
       font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
@@ -43,30 +44,36 @@ export function installActivity(initialState = {}) {
       }
     }
     *{box-sizing:border-box;pointer-events:none}
-    .stage{position:fixed;inset:0;overflow:hidden}
+    .stage{position:fixed;inset:0;overflow:hidden;transition:opacity 220ms ease-out}
     .stage[data-status=waiting]{--active:var(--warning);--active-glow:var(--warning-glow)}
     .stage[data-status=completed]{--active:var(--positive);--active-glow:var(--positive-glow)}
     .stage[data-status=failed],.stage[data-status=cancelled]{--active:var(--error);--active-glow:var(--error-glow)}
 
     .frame{
-      position:fixed;inset:0;border:2px solid color-mix(in srgb,var(--active) 72%,transparent);
-      box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--active) 22%,transparent),inset 0 0 30px var(--active-glow);
+      position:fixed;inset:0;border:2px solid var(--active);border-radius:12px;
+      box-shadow:inset 0 0 6px var(--active),inset 0 0 22px var(--active-glow),inset 0 0 46px var(--active-glow);
       transition:border-color 260ms var(--ease-out-expo),box-shadow 260ms var(--ease-out-expo),opacity 260ms var(--ease-out-expo);
     }
 
+    .frame::after{
+      content:"";position:absolute;inset:-2px;border-radius:inherit;padding:3px;
+      background:linear-gradient(115deg,var(--active) 30%,#59baff 50%,var(--active) 70%) 50% 0/300% 100%;
+      mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);
+      mask-composite:exclude;
+    }
     .pill-wrap{
-      position:fixed;top:12px;left:50%;transform:translate3d(-50%,0,0);
+      position:fixed;top:0;left:50%;transform:translate3d(-50%,0,0);
       max-width:min(540px,calc(100vw - 24px));
       display:flex;flex-direction:column;align-items:center;gap:6px;
     }
     .pill{
       position:relative;max-width:100%;min-width:224px;
       display:inline-flex;align-items:center;gap:11px;padding:8px 14px 12px 10px;
-      border-radius:16px;
+      border-radius:0 0 16px 16px;
       background:linear-gradient(180deg,var(--surface-top),var(--surface-bot));
       color:var(--ink);
       border:1px solid color-mix(in srgb,var(--active) 32%,var(--line));
-      box-shadow:inset 0 1px 0 var(--specular),var(--shadow);
+      box-shadow:inset 0 3px 0 var(--active),0 0 18px var(--active-glow),var(--shadow);
       backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%);
       font-size:12.5px;line-height:1.35;font-variant-numeric:tabular-nums;
       white-space:nowrap;overflow:hidden;
@@ -153,8 +160,7 @@ export function installActivity(initialState = {}) {
       border:1.5px solid color-mix(in srgb,var(--active) 84%,transparent);
       background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--active) 12%,transparent),color-mix(in srgb,var(--active) 5%,transparent));
       box-shadow:0 0 0 3px color-mix(in srgb,var(--active) 14%,transparent);
-      transition:left 240ms var(--ease-out-expo),top 240ms var(--ease-out-expo),
-        width 240ms var(--ease-out-expo),height 240ms var(--ease-out-expo),opacity 180ms var(--ease-out-expo);
+      transition:opacity 180ms var(--ease-out-expo);
     }
     .box-to{border-style:dashed;background:color-mix(in srgb,var(--active) 8%,transparent)}
     .box[data-visible=true],.box-to[data-visible=true]{opacity:1}
@@ -186,6 +192,7 @@ export function installActivity(initialState = {}) {
       will-change:transform;
     }
     .cursor[data-visible=true]{opacity:1}
+    .cursor[data-press=true]{transition:none}
     .cursor-inner{display:flex;align-items:flex-start;gap:4px;transform-origin:3px 3px}
     .cursor svg{width:20px;height:20px;display:block;flex:none}
     .cursor-tag{
@@ -215,7 +222,8 @@ export function installActivity(initialState = {}) {
 
     @media(prefers-reduced-motion:no-preference){
       .pill-wrap{animation:dsh-arrive 280ms var(--ease-spring)}
-      .stage[data-status=running] .frame{animation:dsh-breathe 2.6s ease-in-out infinite}
+      .stage[data-status=running] .frame::after{animation:dsh-sweep 6s ease-in-out infinite alternate}
+      @keyframes dsh-sweep{from{background-position:100% 0}to{background-position:0 0}}
       .stage[data-pattern=scan] .dm-dot{animation:dsh-dm-scan 1.15s ease-in-out infinite}
       .stage[data-pattern=scan] .dm-dot:nth-child(3n+1){animation-delay:-880ms}
       .stage[data-pattern=scan] .dm-dot:nth-child(3n+2){animation-delay:-710ms}
@@ -253,7 +261,6 @@ export function installActivity(initialState = {}) {
       .ripple-inner[data-play=true]{animation:dsh-ripple 620ms var(--ease-out-expo) 90ms forwards}
       .drag-svg[data-visible=true] .drag-line{animation:dsh-dash 900ms linear infinite}
       @keyframes dsh-arrive{from{opacity:0;transform:translate3d(-50%,-10px,0) scale(.96)}to{opacity:1;transform:translate3d(-50%,0,0) scale(1)}}
-      @keyframes dsh-breathe{0%,100%{opacity:1}50%{opacity:.72}}
       @keyframes dsh-dm-scan{
         0%,100%{background:var(--dot-off);opacity:.45;transform:scale(.76);box-shadow:none}
         24%{background:var(--active);opacity:1;transform:scale(1.06);box-shadow:0 0 6px var(--active-glow)}
@@ -280,7 +287,7 @@ export function installActivity(initialState = {}) {
       }
       @keyframes dsh-tag-pop{0%{opacity:0;transform:translateY(4px) scale(.9)}100%{opacity:1;transform:translateY(0) scale(1)}}
       @keyframes dsh-cursor-press{0%{transform:scale(1)}35%{transform:scale(.82)}100%{transform:scale(1)}}
-      @keyframes dsh-ripple{0%{opacity:.95;transform:scale(.35)}100%{opacity:0;transform:scale(3.8)}}
+      @keyframes dsh-ripple{0%{opacity:1;transform:scale(.65)}35%{opacity:.85;transform:scale(2.3)}100%{opacity:0;transform:scale(4)}}
       @keyframes dsh-dash{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}
     }
     @media(prefers-reduced-motion:reduce){
@@ -303,7 +310,7 @@ export function installActivity(initialState = {}) {
       .stage[data-pattern=pulse] .dm-dot:nth-child(6),
       .stage[data-pattern=pulse] .dm-dot:nth-child(8){opacity:.58;transform:scale(.9)}
       .led-rail[data-mode=indeterminate] .led{--led-dur:8s}
-      .box,.box-to,.cursor,.frame,.toast,.dot-matrix,.dm-dot,.led{transition:none}
+      .stage,.box,.box-to,.cursor,.frame,.toast,.dot-matrix,.dm-dot,.led{transition:none}
       .ripple[data-play=true]{opacity:.7;transform:scale(1.6)}
     }
     @media(max-width:540px){.hint,.sep,.detail{display:none}}
@@ -479,9 +486,12 @@ export function installActivity(initialState = {}) {
     return r;
   };
 
-  const triggerRipple = (x, y) => {
+  let hideAfterPress = false;
+  const press = (x, y) => {
     clearTimeout(rippleTimer);
     clearTimeout(pressTimer);
+    cursor.dataset.visible = "true";
+    cursor.style.transform = `translate3d(${x - 3}px,${y - 3}px,0)`;
     for (const node of [ripple, rippleInner]) {
       node.style.left = `${x}px`;
       node.style.top = `${y}px`;
@@ -492,8 +502,14 @@ export function installActivity(initialState = {}) {
     ripple.dataset.play = "true";
     rippleInner.dataset.play = "true";
     cursor.dataset.press = "true";
-    rippleTimer = setTimeout(() => { ripple.dataset.play = "false"; rippleInner.dataset.play = "false"; }, 740);
-    pressTimer = setTimeout(() => { cursor.dataset.press = "false"; }, 280);
+    rippleTimer = setTimeout(() => {
+      ripple.dataset.play = "false";
+      rippleInner.dataset.play = "false";
+    }, 740);
+    pressTimer = setTimeout(() => {
+      cursor.dataset.press = "false";
+      if (hideAfterPress) cursor.dataset.visible = "false";
+    }, 280);
   };
 
   const update = (state = {}) => {
@@ -569,14 +585,14 @@ export function installActivity(initialState = {}) {
       cx = target.x + target.width / 2;
       cy = target.y + target.height / 2;
     }
+    hideAfterPress = !!state.clearCursor;
     if (Number.isFinite(cx) && Number.isFinite(cy)) {
       const x = Math.max(4, Math.min(window.innerWidth - 16, cx));
       const y = Math.max(4, Math.min(window.innerHeight - 16, cy));
       cursor.style.transform = `translate3d(${x}px,${y}px,0)`;
       cursorTag.textContent = state.cursorLabel || "DSH";
       cursor.dataset.visible = "true";
-      if (state.ripple) triggerRipple(x, y);
-    } else if (state.clearCursor) {
+    } else if (state.clearCursor && cursor.dataset.press !== "true") {
       cursor.dataset.visible = "false";
     }
 
@@ -590,12 +606,30 @@ export function installActivity(initialState = {}) {
 
   window.__dshActivity = {
     update,
+    press,
+    resume(state) {
+      if (!host.isConnected) return false;
+      stage.style.opacity = "1";
+      update({ clearCursor: true, ...state });
+      return true;
+    },
     setHidden(hidden) {
       host.style.visibility = hidden ? "hidden" : "visible";
     },
-    close() {
+    close(linger = false) {
       clearTimeout(watchdog);
       clearTimeout(toastTimer);
+      if (linger) {
+        hideAfterPress = true;
+        if (cursor.dataset.press !== "true") cursor.dataset.visible = "false";
+        for (const node of [box, boxTo, dragSvg, toast]) node.dataset.visible = "false";
+        if (hintEl.textContent) hintEl.textContent = "在 DSH 查看";
+        watchdog = setTimeout(() => {
+          stage.style.opacity = "0";
+          watchdog = setTimeout(() => window.__dshActivity.close(), 220);
+        }, 1800);
+        return;
+      }
       clearTimeout(rippleTimer);
       clearTimeout(pressTimer);
       host.remove();

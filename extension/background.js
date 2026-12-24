@@ -22,6 +22,7 @@ let pairing;
 let hostCompatibility;
 const favicons = new Map();
 const tabRevisions = new Map();
+const popupBatches = new Map();
 const attached = new Set();
 const tabActivities = new Map();
 let attachmentWrites = Promise.resolve();
@@ -159,6 +160,7 @@ async function command(message, connection) {
       return {};
     }
     case "chrome.debugger.detach":
+      popupBatches.delete(target.tabId);
       if (attached.delete(target.tabId)) {
         await rememberAttachments();
         await chrome.debugger.detach(target).catch(() => {});
@@ -167,7 +169,41 @@ async function command(message, connection) {
       return {};
     case "chrome.debugger.sendCommand":
       if (!attached.has(target.tabId)) throw new Error("Tab is not attached");
+      if (args[1] === "Input.dispatchMouseEvent" && args[2]?.type === "mousePressed"
+        || args[1] === "Input.dispatchKeyEvent" && ["keyDown", "rawKeyDown"].includes(args[2]?.type)) {
+        popupBatches.set(target.tabId, { started: Date.now(), children: new Map() });
+      }
       return chrome.debugger.sendCommand(target, args[1], args[2]);
+    case "dsh.collectPopups": {
+      const batch = popupBatches.get(target);
+      if (!batch || !attached.has(target)) return { ids: [], closed: 0 };
+      const urls = args[1];
+      if (batch.children.size < urls.length) await new Promise(resolve => {
+        batch.ready = () => { if (batch.children.size >= urls.length) resolve(); };
+        setTimeout(resolve, 250);
+      });
+      const source = await chrome.tabs.get(target);
+      const ids = [];
+      let closed = 0;
+      const seen = new Set();
+      for (const [id, child] of batch.children) {
+        const tab = await chrome.tabs.get(id).catch(() => undefined);
+        if (!tab || tab.openerTabId !== target || tab.windowId !== source.windowId || tab.incognito) continue;
+        const url = tab.pendingUrl || tab.url;
+        if (!sessionWebUrl(url, port) || !urls.includes(url)) continue;
+        if (seen.has(url) && urls.filter(item => item === url).length > 1 && !child.activated
+          && !tab.active && !tab.pinned && !tab.audible && !attached.has(id) && tab.status === "loading") {
+          await chrome.tabs.remove(id);
+          closed++;
+        } else {
+          seen.add(url);
+          ids.push(id);
+        }
+      }
+      popupBatches.delete(target);
+      await inventory({ icons: false });
+      return { ids, closed };
+    }
     case "dsh.openTab": {
       const url = sessionWebUrl(args[1], port);
       if (!url) throw new Error("A regular HTTP/HTTPS URL without credentials is required");
@@ -355,6 +391,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (attached.has(source.tabId)) send({ method: "chrome.debugger.onEvent", params: [source, method, params] });
 });
 chrome.debugger.onDetach.addListener((source, reason) => {
+  popupBatches.delete(source.tabId);
   const controlled = attached.delete(source.tabId);
   tabActivities.delete(source.tabId);
   if (controlled) void rememberAttachments().catch(console.warn);
@@ -365,9 +402,24 @@ chrome.tabs.onUpdated.addListener((tabId, change = {}) => {
   if (change.status === "loading" || change.url) tabRevisions.set(tabId, (tabRevisions.get(tabId) || 0) + 1);
   scheduleInventory();
 });
-chrome.tabs.onCreated.addListener(scheduleInventory);
-chrome.tabs.onRemoved.addListener(tabId => { tabRevisions.delete(tabId); tabActivities.delete(tabId); scheduleInventory(); });
-chrome.tabs.onActivated.addListener(scheduleInventory);
+chrome.tabs.onCreated.addListener(tab => {
+  for (const [opener, batch] of popupBatches) {
+    if (Date.now() - batch.started >= 3000) popupBatches.delete(opener);
+    else if (tab.openerTabId === opener || tab.openerTabId === undefined) {
+      batch.children.set(tab.id, { activated: tab.active });
+      batch.ready?.();
+    }
+  }
+  scheduleInventory();
+});
+chrome.tabs.onRemoved.addListener(tabId => { popupBatches.delete(tabId); tabRevisions.delete(tabId); tabActivities.delete(tabId); scheduleInventory(); });
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  for (const batch of popupBatches.values()) {
+    const child = batch.children.get(tabId);
+    if (child) child.activated = true;
+  }
+  scheduleInventory();
+});
 chrome.tabs.onAttached.addListener(scheduleInventory);
 chrome.tabs.onDetached.addListener(scheduleInventory);
 chrome.windows.onCreated.addListener(scheduleInventory);

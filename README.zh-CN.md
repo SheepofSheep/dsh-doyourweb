@@ -9,7 +9,7 @@
 用精简的页面上下文、批量操作与实时微点阵状态反馈，减少重复读取，同时把控制权留在你手里。
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SheepofSheep/dsh-doyourweb/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/SheepofSheep/dsh-doyourweb/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.1-325fc2?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.2-325fc2?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-18794e?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?style=flat-square)](package.json)
 [![Playwright](https://img.shields.io/badge/Playwright-1.64.0-2EAD33?style=flat-square)](package.json)
@@ -23,7 +23,7 @@
 ---
 
 > [!NOTE]
-> **0.3.1** 支持键盘选页，侧栏与状态栏共享进度。网页表单的填写内容不再出现在操作提示中。桌面点击、输入和截图改由 DSH「自动电脑操作」负责，插件保留应用引用与 MCP / CLI 连接器。详见[升级说明](docs/annotations-and-apps.md)。
+> **0.3.2** 支持会话内自动授权网页、复用相同网址、拦截重复操作，并同步显示点击动效。
 
 ## 01 · 项目定位
 
@@ -31,7 +31,7 @@
 
 项目由 **DSH 主机插件**和配套的 **Manifest V3 浏览器扩展**两部分构成：插件负责接入 DSH 原生 `@`、`/` 菜单与侧边栏，扩展负责提供标签页信息与本地调试通道。完成一次六位码配对后，扩展会在后台自动重连，不必一直开着弹窗。
 
-当前包与扩展版本均为 **0.3.1**，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前包与扩展版本均为 **0.3.2**，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 <a id="preview"></a>
 
@@ -200,7 +200,7 @@ npm run build
 | `@网页名` / `@程序名` | 在输入框直接引用已打开标签页或运行中的 Windows 窗口；文件、文件夹与对话各自默认展示 3 条预览并可展开。 |
 
 - **面板设置**：在面板「设置」页可实时调整操控状态栏开关、常驻待命方式、外观风格（`glass` / `minimal` / `pill`）与左侧图标（默认微点阵，也支持自定义文字、Emoji 或图片），并可开关或重命名左侧导航入口（留空恢复为「浏览器」）。设置保存在当前 DSH 客户端。
-- **会话浏览器访问**：在 **浏览器 → 网页** 开启当前会话的浏览器访问并选定已配对窗口（默认关闭）。开启后，Agent 可在选定窗口新开 HTTP(S) 网页或按关键词搜索已有标签页（使用已有标签前需在 DSH 确认卡选定）。关闭开关即撤销该模式授予的权限，手动 `@` 引用继续有效。
+- **会话浏览器访问** 默认关闭。开启后，本会话自动授权全部已连接窗口中现有和新开的普通 HTTP(S) 网页，也可限定单个窗口。关闭时保留手动 `@` 引用。
 - **应用连接器授权** 在 `/usecomputer` 开启当前会话免 `@` 查找，可限定一个窗口。关闭、更换目标或重启插件会撤销此授权。DSH 自动电脑操作有独立的授权设置。
 
 引用页面后，你可以这样下达任务：

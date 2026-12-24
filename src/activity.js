@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { installActivity } from "../extension/activity.js";
 
+const world = `dsh-activity-${randomUUID()}`;
+
 export async function browserActivity(bridge, ref, initialState = {}) {
   const cdp = bridge.cdp(ref);
-  const world = `dsh-activity-${randomUUID()}`;
   let contextId;
   let closed = false;
 
@@ -50,13 +51,21 @@ export async function browserActivity(bridge, ref, initialState = {}) {
     }).catch(() => {});
   };
 
-  const close = async () => {
+  const onPress = (tab, x, y) => {
+    if (tab !== ref || contextId === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    void cdp.send("Runtime.evaluate", {
+      contextId, expression: `window.__dshActivity?.press(${x},${y})`,
+    }).catch(() => {});
+  };
+
+  const close = async (linger = false) => {
     if (closed) return;
     closed = true;
+    bridge.off?.("mousePressed", onPress);
     if (contextId !== undefined) {
       await cdp.send("Runtime.evaluate", {
         contextId,
-        expression: "window.__dshActivity?.close()",
+        expression: `window.__dshActivity?.close(${linger})`,
       }).catch(() => {});
     }
     await cdp.detach().catch(() => {});
@@ -64,6 +73,7 @@ export async function browserActivity(bridge, ref, initialState = {}) {
 
   try {
     await install(initialState);
+    bridge.on?.("mousePressed", onPress);
     return { update, setHidden, close };
   } catch (error) {
     await close();

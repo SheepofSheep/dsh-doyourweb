@@ -354,3 +354,31 @@ test("the port is configurable and a bad port is refused", async () => {
   assert.match(running.sockets.at(-1).url, /:43200\/extension$/);
 });
 
+
+test("popup cleanup only removes a new, untouched, still-loading duplicate from this opener", async () => {
+  const url = "https://example.org/result";
+  const tabs = [{ id: 1, windowId: 1, url: "https://example.org/" }, { id: 2, windowId: 1, url }];
+  const running = worker({}, tabs);
+  const removed = [];
+  running.chrome.tabs.remove = async id => removed.push(id);
+  running.initialize(); await flush();
+  const socket = running.sockets[0]; socket.open(); await flush();
+  const command = async (id, method, params) => {
+    await socket.onmessage({ data: JSON.stringify({ id, method, params }) });
+    const reply = socket.messages.find(item => item.id === id);
+    assert.equal(reply.error, undefined);
+    return reply.result;
+  };
+  await command(1, "chrome.debugger.attach", [{ tabId: 1 }]);
+  await command(2, "chrome.debugger.sendCommand", [{ tabId: 1 }, "Input.dispatchMouseEvent", { type: "mousePressed" }]);
+  for (const id of [3, 4, 5, 6, 7]) {
+    const child = { id, url, windowId: 1, openerTabId: 1, active: id === 3, pinned: id === 6, status: id === 7 ? "complete" : "loading" };
+    tabs.push(child);
+    running.chrome.tabs.onCreated.fire(child);
+  }
+  running.chrome.tabs.onActivated.fire({ tabId: 5 });
+  const result = await command(3, "dsh.collectPopups", [1, Array(5).fill(url)]);
+  assert.deepEqual(removed, [4]);
+  assert.equal(result.closed, 1);
+  assert.deepEqual(result.ids, [3, 5, 6, 7]);
+});

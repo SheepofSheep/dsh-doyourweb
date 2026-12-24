@@ -129,8 +129,8 @@ function BrowserAccess({ service, sessionId, refresh, onChange }) {
       h("span", { className: "dyw-switch-copy" },
         h("strong", null, "允许 Agent 无需 @ 使用浏览器"),
         h("small", null, enabled
-          ? selected ? "已开启 · 仅限当前会话和指定窗口" : "已开启 · 当前会话可直接新开或查找网页"
-          : "打开即用，无需先选定窗口；访问已有网页仍会请你确认")),
+          ? selected ? "已开启 · 仅限当前会话和指定窗口" : "已开启 · 当前会话已授权全部已连接窗口的普通网页"
+          : "开启后自动授权现有和新开的 HTTP(S) 网页，无需逐页确认")),
       h("input", { type: "checkbox", role: "switch", className: "dyw-switch", checked: enabled, disabled: saving,
         onChange: event => void update(event.target.checked, pinnedWindow) })),
     windows.length > 1 && h("label", { className: "dyw-access-scope" },
@@ -139,7 +139,7 @@ function BrowserAccess({ service, sessionId, refresh, onChange }) {
         const window = windows.find(item => key(item) === event.target.value);
         void update(enabled, window);
       } },
-      h("option", { value: "" }, "全部已连接窗口（自动选择）"),
+      h("option", { value: "" }, "全部已连接窗口"),
       ...windows.map(window => h("option", { key: key(window), value: key(window) },
         `${window.browser} · ${window.profileLabel} · ${window.activeTitle || `${window.tabCount} 个可用网页`} · 窗口 ${window.windowId}`)))),
     error && h("p", { role: "status", className: "dyw-muted" }, error));
@@ -506,7 +506,7 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs, pref
     ["tabs", "apps"].includes(view) && h("div", { className: "dyw-search" }, h(BrowserGlyph, { kind: "search", size: 15 }),
       h("input", { type: "search", onKeyDown: navigateResults, placeholder: view === "tabs" ? "搜索标题、网址或浏览器" : "搜索应用或窗口", "aria-label": "搜索", value: query, onChange: event => setQuery(event.target.value) })),
     h("p", { role: "status", className: "dyw-muted dyw-status" }, busy ? "正在载入…" : notice || (!sessionId && ["tabs", "apps"].includes(view) ? "打开聊天会话后可加入草稿。" : "")),
-    view === "tabs" && h("p", { className: "dyw-muted" }, "↑↓ 选页，回车加入草稿，Esc 返回搜索。发送引用后才授权。"),
+    view === "tabs" && h("p", { className: "dyw-muted" }, "↑↓ 选页，回车加入草稿，Esc 返回搜索。手动引用发送后生效。"),
     h("div", { id: `${panelId}-content`, role: "tabpanel", "aria-labelledby": `${panelId}-${view}`, "aria-busy": busy },
     view === "guide" ? h(BrowserGuide) : view === "settings" ? h(BrowserSettings, { preferences, dockPreferences }) : view === "logs" ? logs && h("div", null,
       h("div", { className: "dyw-log-header" },

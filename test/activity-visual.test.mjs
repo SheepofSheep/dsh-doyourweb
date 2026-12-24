@@ -1,4 +1,5 @@
 import test from "node:test";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import os from "node:os";
 import { watchActivity } from "../src/activity-feed.js";
@@ -112,7 +113,7 @@ test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and ca
     }),
   };
 
-  const bridge = {
+  const bridge = Object.assign(new EventEmitter(), {
     resolve: () => ({ tab: { title: "Demo", url: "https://example.com", browser: "Edge" } }),
     page: async () => page,
     cdp: () => ({
@@ -130,7 +131,7 @@ test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and ca
       detach: async () => {},
     }),
     notifyActivity: (ref, state) => notifications.push({ ref, state }),
-  };
+  });
 
   const engine = new BrowserEngine(bridge, { activity: tracker, artifactDir });
   const read = await engine.read("dsh-browser://edge/1", { sessionId: "s-1" });
@@ -151,11 +152,16 @@ test("BrowserEngine updates isolated-world HUD, hides HUD during capture, and ca
   const live = tracker.snapshot({ sessionId: "s-1" });
   assert.equal(live.active.length, 1);
   assert.match(live.active[0].action, /点击「Submit」/);
-  assert.equal(cdpCalls.some(c => c.method === "Runtime.evaluate" && c.params?.expression?.includes('"ripple":true')), true);
+  const presses = () => cdpCalls.filter(c => c.params?.expression?.startsWith("window.__dshActivity?.press("));
+  bridge.emit("mousePressed", "another-tab", 9, 8);
+  assert.equal(presses().length, 0);
+  bridge.emit("mousePressed", "dsh-browser://edge/1", 123, 132);
+  assert.deepEqual(presses().map(c => c.params.expression), ["window.__dshActivity?.press(123,132)"]);
   assert.equal(notifications.some(n => n.state.active && n.state.action?.includes("Submit")), true);
 
   assert.equal(tracker.stop({ sessionId: "s-1" }).stopped, true);
   const res = await actPromise;
+  assert.equal(bridge.listenerCount("mousePressed"), 0);
   assert.equal(res.cancelled, true);
   assert.equal(res.uncertainStep, 0, "an in-flight click may have reached the page");
   assert.equal(tracker.snapshot({ sessionId: "s-1" }).active.length, 0);

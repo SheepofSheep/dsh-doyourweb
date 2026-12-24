@@ -17,7 +17,7 @@ test("handle receipt cannot silently rebind old element refs; cursor admits fres
   assert.deepEqual(calls, ["aria-ref=e2"]);
   const fresh = await engine.read("tab", { cursor: handle.cursor });
   assert.match(fresh.content, /ref=e2/);
-  await engine.act("tab", { snapshot: fresh.snapshot, observe: "summary", steps: [{ op: "click", ref: "e2" }] });
+  await engine.act("tab", { snapshot: fresh.snapshot, observe: "summary", steps: [{ op: "click", repeat: true, ref: "e2" }] });
   assert.equal(calls.length, 2);
 });
 
@@ -30,10 +30,10 @@ test("query/hash routes allow selector observations, but stop before more input"
   const stopped = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps: [{ op: "click", ref: "e1" }, { op: "click", ref: "e1" }] });
   assert.equal(stopped.navigated, true); assert.equal(calls.length, 1);
   url = "https://example.com/view"; calls = []; read = await engine.read("tab");
-  const continued = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps: [{ op: "click", ref: "e1" }, { op: "extract", selector: "#new" }] });
+  const continued = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps: [{ op: "click", repeat: true, ref: "e1" }, { op: "extract", selector: "#new" }] });
   assert.equal(continued.completed.length, 2); assert.deepEqual(calls, ["aria-ref=e1"]);
   url = "https://example.com/view"; read = await engine.read("tab");
-  const input = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps: [{ op: "click", ref: "e1" }, { op: "click", selector: "#new" }] });
+  const input = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps: [{ op: "click", repeat: true, ref: "e1" }, { op: "click", selector: "#new" }] });
   assert.equal(input.navigated, true); assert.equal(input.completed.length, 1);
 });
 
@@ -108,7 +108,7 @@ test("the configured snapshot budget also bounds action receipts", async () => {
   const engine = new BrowserEngine({ page: async () => makePage() }, { snapshotChars: 400 });
 
   const read = await engine.read("tab");
-  const steps = Array.from({ length: 12 }, () => ({ op: "click", ref: "e1" }));
+  const steps = Array.from({ length: 12 }, () => ({ op: "click", repeat: true, ref: "e1" }));
   const summary = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps });
   const size = JSON.stringify(summary).length;
   assert.ok(size <= 400, `receipt ${size} characters exceeded the 400 budget`);
@@ -116,7 +116,7 @@ test("the configured snapshot budget also bounds action receipts", async () => {
 
   // The post-action snapshot is bounded by the same budget.
   const again = await engine.read("tab");
-  const acted = await engine.act("tab", { snapshot: again.snapshot, steps: [{ op: "click", ref: "e1" }] });
+  const acted = await engine.act("tab", { snapshot: again.snapshot, steps: [{ op: "click", repeat: true, ref: "e1" }] });
   assert.ok(acted.content.length <= 400, `post-action chunk ${acted.content.length} exceeded the 400 budget`);
 });
 

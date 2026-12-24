@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { mkdir, stat, access, realpath, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -177,6 +177,7 @@ export class BrowserEngine {
     this.states = new Map();
     this.queues = new Map();
     this.receipts = new Map();
+    this.recentInputs = new Map();
     this.networks = new Map();
     this.actions = new Map();
     // A released relay invalidates the snapshot, but an uncertain-effect receipt
@@ -203,6 +204,7 @@ export class BrowserEngine {
     this.bridge.off?.("activityStop", this.onActivityStop);
     this.states.clear();
     this.receipts.clear();
+    this.recentInputs.clear();
     for (const capture of this.networks.values()) capture.close();
     this.networks.clear();
   }
@@ -225,20 +227,33 @@ export class BrowserEngine {
     return { label: fallbackUrl || "浏览器标签页", sublabel: "浏览器" };
   }
 
-  async inspectLocator(locator) {
+  async inspectLocator(locator, op) {
     if (!locator?.evaluate) return {};
     try {
-      const info = await locator.evaluate(node => {
+      const info = await locator.evaluate((node, op) => {
         const sensitive = node.localName === "input" && node.type === "password";
         const name = (node.getAttribute("aria-label") || node.labels?.[0]?.innerText || node.getAttribute("placeholder")
           || node.getAttribute("title") || (node.isContentEditable ? "" : node.innerText || node.textContent) || "").replace(/\s+/g, " ").trim().slice(0, 36);
         if (window !== window.top) return { name, sensitive, framed: true };
         const { x, y, width, height } = node.getBoundingClientRect();
-        return { name, sensitive, rect: { x, y, width, height } };
-      }, undefined, { timeout: 350 });
+        const link = node.closest("a[href]");
+        const href = link?.localName === "a" && typeof link.target === "string" && link.target.toLowerCase() === "_blank" && !link.hasAttribute("download")
+          && !link.hasAttribute("onclick") && !link.hasAttribute("ping") && !link.relList.contains("opener")
+          && /^https?:$/.test(link.protocol) && !link.username && !link.password ? link.href : undefined;
+        const submit = op === "click" ? node.closest("button, input") : node;
+        const form = submit?.form;
+        const submits = form && (op === "click" ? ["submit", "image"].includes(submit.type)
+          : op === "press" && submit.localName === "input" && ["text", "search", "email", "password", "url", "tel"].includes(submit.type));
+        const path = [];
+        for (let el = submits ? form : node; el && path.length < 10; el = el.parentElement) {
+          if (el.id) { path.push("#" + el.id); break; }
+          path.push(el.localName + ":" + (el.parentElement ? Array.prototype.indexOf.call(el.parentElement.children, el) : 0));
+        }
+        return { name, sensitive, href, submits, identity: path.join("/"), rect: { x, y, width, height } };
+      }, op, { timeout: 350 });
       // Child-frame rectangles need Playwright's main-frame coordinate transform.
       const rect = info.framed ? await locator.boundingBox({ timeout: 350 }) : info.rect;
-      return { targetName: info.name, sensitive: info.sensitive, rect: rect?.width > 0 && rect.height > 0 ? rect : undefined };
+      return { href: info.href, submits: info.submits, identity: info.identity, targetName: info.name, sensitive: info.sensitive, rect: rect?.width > 0 && rect.height > 0 ? rect : undefined };
     } catch {
       // A missing HUD target must not prevent the action's own auto-wait.
       return {};
@@ -305,7 +320,7 @@ export class BrowserEngine {
       if (controller) this.actions.delete(ref);
       run?.finish(status, finishSummary);
       this.bridge.notifyActivity?.(ref, { active: false });
-      await hud?.close();
+      await hud?.close(status === "completed");
       this.bridge.release?.(ref);
     }
   }
@@ -555,13 +570,20 @@ export class BrowserEngine {
       let failure;
       let navigated = false;
       let cancelled = false;
-      let uncertainStep;
+      let uncertainStep, duplicateOf, nextTab, popup, reused;
+      const scopeKey = JSON.stringify([options.sessionId, ref, document.epoch, document.url]);
+      const history = this.recentInputs.get(scopeKey) || { actions: new Map() };
+      this.recentInputs.delete(scopeKey);
+      this.recentInputs.set(scopeKey, history);
+      if (this.recentInputs.size > 200) this.recentInputs.delete(this.recentInputs.keys().next().value);
       // Invalidate before dispatch: cancellation must not leave an old snapshot reusable.
       this.states.delete(ref);
+      const priorReceipt = this.receipts.get(ref);
       this.receipts.delete(ref);
       for (let index = 0; index < options.steps.length; index++) {
         const step = options.steps[index];
-        let invoked = false, sent = false, phase;
+        let invoked = false, sent = false, phase, watcher, inputKey;
+        const guarded = step.op === "click" || (step.op === "press" && step.value === "Enter");
         const invoke = operation => { invoked = true; return operation(); };
         const commandSent = (tab, command) => {
           if (invoked && tab === ref && /^(?:Input\.(?:dispatchMouseEvent|dispatchKeyEvent|insertText|dispatchTouchEvent|dispatchDragEvent)|DOM\.setFileInputFiles|Page\.(?:navigate|navigateToHistoryEntry))$/.test(command)) sent = true;
@@ -579,8 +601,30 @@ export class BrowserEngine {
             if (step.op === "drag") {
               destination = this.locator(page, { ref: step.toRef, selector: step.toSelector, frame: step.frame });
             }
-            if ((hud || run) && step.op !== "wait" && step.op !== "extract") {
-              [targetInfo, toInfo] = await Promise.all([this.inspectLocator(target), this.inspectLocator(destination)]);
+            if ((hud || run || guarded) && step.op !== "wait" && step.op !== "extract") {
+              [targetInfo, toInfo] = await Promise.all([this.inspectLocator(target, step.op), this.inspectLocator(destination)]);
+            }
+          }
+          const destinationUrl = step.op === "navigate" ? new URL(step.value).href
+            : step.op === "click" && !step.repeat ? targetInfo.href : undefined;
+          if (destinationUrl && !step.repeat) {
+            pageAccess?.assertUrl(destinationUrl);
+            const match = destinationUrl === document.url ? ref : options.findTab?.(destinationUrl);
+            if (match) {
+              if (match !== ref) await this.bridge.focus(match);
+              reused = true;
+              nextTab = match;
+              break;
+            }
+          }
+          if (guarded) {
+            inputKey = JSON.stringify([targetInfo.submits ? "submit" : step.op, step.frame,
+              targetInfo.href || targetInfo.identity || step.selector || step.ref,
+              targetInfo.submits ? undefined : targetInfo.targetName, history.input]);
+            const previous = history.actions.get(inputKey);
+            if (!step.repeat && previous && (previous.id === actionId || Date.now() - previous.time < 30000)) {
+              duplicateOf = previous.id;
+              break;
             }
           }
           const stepDesc = describeBrowserStep(step, { targetName: targetInfo.targetName, toName: toInfo.targetName, sensitive: targetInfo.sensitive });
@@ -611,13 +655,13 @@ export class BrowserEngine {
               toRect: toInfo.rect,
               clearCursor: !targetInfo.rect && !toInfo.rect,
               cursorLabel: stepDesc.badge || "DSH",
-              ripple: ["click", "check", "select", "drop", "upload"].includes(step.op),
               toast: step.op === "scroll" ? stepDesc.action : step.op === "press" ? stepDesc.badge : "",
             });
           }
           checkpoint(signal);
-          if (step.op === "navigate") {
-            await invoke(() => page.goto(step.value, { waitUntil: "domcontentloaded", signal }));
+          if (guarded) watcher = this.bridge.watchPopups?.(ref);
+          if (destinationUrl) {
+            await invoke(() => page.goto(step.op === "navigate" ? step.value : destinationUrl, { waitUntil: "domcontentloaded", signal }));
           } else if (step.op === "back") await invoke(() => page.goBack({ waitUntil: "domcontentloaded", signal }));
           else if (step.op === "forward") await invoke(() => page.goForward({ waitUntil: "domcontentloaded", signal }));
           else if (step.op === "scroll") {
@@ -685,11 +729,19 @@ export class BrowserEngine {
             }
             else throw new Error(`Unknown action: ${step.op}`);
           }
+          if (step.op === "fill" || step.op === "select") {
+            history.input = targetInfo.sensitive ? actionId : createHash("sha256").update(step.value).digest("hex");
+          }
           completed.push({ index, op: step.op });
           run?.finishStep("completed");
           checkpoint(signal);
           const after = await this.document(page);
           pageAccess?.assertUrl(after.url);
+          popup = await watcher?.collect();
+          if (popup) {
+            nextTab = popup.refs.find(item => options.allowedTab?.(item));
+            break;
+          }
           if (after.epoch !== document.epoch || after.url !== document.url) {
             const previous = new URL(document.url), current = new URL(after.url);
             const soft = after.epoch === document.epoch && current.origin === previous.origin && current.pathname === previous.pathname;
@@ -706,22 +758,35 @@ export class BrowserEngine {
             dispatch: sent ? "sent" : invoked ? "unknown" : "none", ...(phase ? { phase } : {}) };
           run?.finishStep(cancelled ? "cancelled" : "failed", failure.error);
           break;
-        } finally { this.bridge.off?.("commandSent", commandSent); }
+        } finally {
+          watcher?.stop();
+          if (inputKey && invoked) {
+            history.actions.delete(inputKey);
+            history.actions.set(inputKey, { id: actionId, time: Date.now() });
+            if (history.actions.size > 32) history.actions.delete(history.actions.keys().next().value);
+          }
+          this.bridge.off?.("commandSent", commandSent);
+        }
       }
       const budget = Math.max(400, Math.min(8000, this.snapshotChars));
-      const result = boundAction({ tab: ref, actionId, fromSnapshot: state.id, completed, remaining: options.steps.length - completed.length,
+      const effect = duplicateOf ? "duplicate" : reused ? "reused" : popup ? "new_tab"
+        : uncertainStep !== undefined ? "uncertain" : failure && !completed.length ? "not_dispatched"
+        : navigated ? "navigated" : "unverified";
+      const outcome = { effect, ...(duplicateOf ? { duplicateOf } : {}), ...(nextTab ? { nextTab } : {}),
+        ...(popup ? { opened: popup.opened, closed: popup.closed } : {}) };
+      const result = boundAction({ ...outcome, tab: ref, actionId, fromSnapshot: state.id, completed, remaining: options.steps.length - completed.length,
         ...(results.length ? { results } : {}),
         ...(failure ? { failure, retry: "Read current state first. Do not replay completed or uncertain actions." } : {}),
         ...(navigated ? { navigated: true, stopped: "Navigation occurred; read the new page before remaining actions." } : {}),
         ...(cancelled ? { cancelled: true } : {}),
         ...(uncertainStep !== undefined ? { uncertainStep, mayHaveLateEffects: true } : {}) }, budget);
-      const receipt = { actionId, snapshot: state.id, completed: completed.map(step => step.index),
+      const receipt = { ...outcome, actionId, snapshot: state.id, completed: completed.map(step => step.index),
         ...(failure ? { failure: { index: failure.index, dispatch: failure.dispatch, ...(failure.phase ? { phase: failure.phase } : {}) } } : {}),
         ...(cancelled ? { cancelled: true } : {}),
         ...(navigated ? { navigated: true } : {}),
         ...(uncertainStep !== undefined ? { uncertainStep, mayHaveLateEffects: true } : {}) };
-      this.receipts.set(ref, receipt);
-      if (cancelled) return result;
+      this.receipts.set(ref, duplicateOf && !completed.length && priorReceipt ? priorReceipt : receipt);
+      if (cancelled || duplicateOf || reused || popup) return result;
       if (options.expect && !failure && completed.length === options.steps.length) {
         const expected = options.expect;
         const wait = { timeout: expected.timeout || 8000, signal };
@@ -741,6 +806,7 @@ export class BrowserEngine {
           }
           checkpoint(signal);
           pageAccess?.assertUrl(page.url());
+          result.effect = receipt.effect = "verified";
           result.expectation = { kind: expected.kind, status: "matched" };
         } catch (error) {
           result.expectation = { kind: expected.kind, status: signal?.aborted ? "cancelled" : error.name === "TimeoutError" ? "unmet" : "error", error: clip(error.message || error, 200) };
